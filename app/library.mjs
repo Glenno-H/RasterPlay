@@ -2,6 +2,7 @@ import { cancelLoad, installed, loadOriginWithin, openDisk } from "./main.mjs";
 import { setupVersions, decorateRow, decorateSpotlight } from "./versions.mjs";
 import { remember, favouritesFor, saveFavourites, savedGames } from "./saved-games.mjs";
 import { createCatalogue } from "./catalogue.mjs";
+import { setupCollections } from "./collections.mjs";
 import { artwork, gameTitle, gameYear } from "./artwork.mjs";
 import { emulatorSystems } from "./systems.mjs";
 import {
@@ -42,6 +43,7 @@ let total = 0,
 const blocks = new Map();
 const favourites = new Map();
 let multiple = false, legacyCpc = false;
+let collections;
 const number = (value) => value.toLocaleString("en-AU");
 const scope = () => system === "all" ? connected : [system];
 
@@ -152,7 +154,7 @@ function row(item, index) {
   li.setAttribute("aria-posinset", index + 1);
   li.setAttribute("aria-setsize", total);
   li.dataset.library = item.system;
-  li.title = systemName(item.system) + " · " + item.name;
+  li.title = systemName(item.system) + " · " + (item.folder ? item.folder + "/" : "") + item.name;
   const name = li.querySelector(".name");
   name.textContent = item.name;
   const title = gameTitle(item) || item.name;
@@ -193,6 +195,8 @@ function row(item, index) {
     } else li.prepend(image);
   }
   decorateRow(li, item, systemName(item.system, true));
+  if (collections && view !== "spotlight")
+    li.querySelector(".platform-title").append(collections.addButton(item));
   return li;
 }
 
@@ -242,6 +246,9 @@ function selectGame(item, index) {
   else play.onclick = null;
   bindHeart(id("spotlight").querySelector(".favourite"), item);
   decorateSpotlight(item, systemName(system, true));
+  const actions = id("spotlight").querySelector(".actions");
+  actions.querySelector(".add-to-collection")?.remove();
+  if (collections) actions.append(collections.addButton(item));
   id("spot-position").textContent = number(index + 1) + " / " + number(total);
   id("spot-prev").disabled = index === 0;
   id("spot-next").disabled = index === total - 1;
@@ -314,13 +321,20 @@ async function query(offset, signal) {
   const q = search.value.trim();
   let data;
   if (filter === "favourites" || filter === "recent") {
-    personal ??= savedGames(scope(), filter, q, favourites, request.signal, legacyCpc);
+    personal ??= savedGames(scope(), filter, q, favourites, request.signal, legacyCpc)
+      .then((page) => {
+        if (!collections) return page;
+        const items = page.items.filter(collections.matches);
+        return { ...page, items, total: items.length };
+      });
     const page = await personal;
     data = { ...page, items: page.items.slice(offset, offset + limit) };
   } else {
+    const selection = collections?.params() ?? {};
     const params = new URLSearchParams({
+      ...selection,
       system, q, offset, limit,
-      filter: filter === "all" ? "all" : prefs.groupDisks ? "games" : "disks",
+      filter: filter === "all" || "collection" in selection ? "all" : prefs.groupDisks ? "games" : "disks",
     });
     if (legacyCpc && filter !== "all") params.set("filter", "disks");
     const response = await fetch((legacyCpc ? "/api/cpc?" : "/api/games?") + params, { signal });
@@ -484,8 +498,15 @@ function clearRows() {
   id("summary").textContent = "Loading…";
 }
 
+function updateHeading() {
+  const label = filters.find((button) => button.dataset.filter === filter).textContent.trim();
+  const collection = collections?.selectedName();
+  id("heading").textContent = !collection ? label : filter === "disks" ? collection : collection + " · " + label;
+}
+
 async function browse() {
   clearRows();
+  updateHeading();
   request = new AbortController();
   const { signal } = request;
   try {
@@ -505,7 +526,9 @@ async function browse() {
       number(total) + (total === 1 ? " result" : " results");
     if (!total) {
       if (!unavailable)
-        id("notice").textContent = search.value.trim()
+        id("notice").textContent = collections?.params().collection === ""
+          ? "This collection is empty. Add a game using its collections button."
+          : search.value.trim() || Object.keys(collections?.params() ?? {}).length
           ? "No matches. Try a different search or filter."
           : filter === "recent"
             ? "Games you launch from this library will appear here."
@@ -538,7 +561,6 @@ for (const button of filters) {
     filter = button.dataset.filter;
     for (const other of filters)
       other.setAttribute("aria-pressed", other === button);
-    id("heading").textContent = button.textContent.trim();
     browse();
   };
 }
@@ -613,6 +635,7 @@ function describe(machine) {
 }
 
 function switchSystem(value) {
+  if (system !== value) collections?.setSystem(value);
   system = value;
   describe(system);
   const label = system === "all" ? "all games" : "the " + systemName(system, true) + " library";
@@ -625,9 +648,6 @@ function switchSystem(value) {
   for (const button of systems)
     button.setAttribute("aria-pressed", button.dataset.system === system);
   if (id("system-menu")) id("system-menu").value = system;
-  id("heading").textContent = filters
-    .find((button) => button.dataset.filter === filter)
-    .textContent.trim();
   browse();
 }
 
@@ -749,7 +769,12 @@ async function init() {
   if (!enabled.length) return;
   connected = enabled;
   for (const machine of connected) favourites.set(machine, favouritesFor(machine));
-  setupVersions({ play: bindPlay, heart: bindHeart, photo, label: systemName, groupDisks: prefs.groupDisks });
+  if (!legacyCpc) collections = setupCollections({ browse, updateHeading });
+  setupVersions({
+    play: bindPlay, heart: bindHeart, photo, label: systemName, groupDisks: prefs.groupDisks,
+    collectionButton: collections?.addButton,
+    filters: collections?.params,
+  });
   showLibrary();
   results.dataset.density = prefs.density;
   results.dataset.filenames = prefs.filenames;

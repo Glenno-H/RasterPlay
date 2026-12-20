@@ -306,6 +306,8 @@ function library() {
         ? `${num(total())} indexed files · ${count} system${count === 1 ? "" : "s"}${available ? "" : " available"}`
         : "Browse your games and local disks.",
     ) +
+    box(row("Shared libraries", "Connect a system folder, organise files or scan for new games.",
+      btn("manage", systems.length ? "Manage libraries" : "Add library", "", "primary"))) +
     heading("Connected systems", refresh()) +
     missing() +
     (systems.length
@@ -317,7 +319,7 @@ function library() {
         )
       : "") +
     hint(
-      "Refresh reads the latest index. Folder mapping and rescans are managed on the server.",
+      "Refresh checks the latest index. Use Manage libraries to scan folders.",
     ) +
     heading("Library preferences") +
     box(
@@ -1255,7 +1257,7 @@ function setup() {
     heading("Step " + (step + 1) + " of 3") +
     box(`<div class="section"><div class="bar" style="margin:0 0 22px"><i style="width:${((step + 1) * 100) / 3}%"></i></div>${
       step === 0
-        ? `<h2>Choose your starting library</h2><p>Your server supplies the game folders. Choose which library to open first.</p>${missing()}${systems.length ? startupOptions().map(startupRadio).join("") : ""}`
+        ? `<h2>Choose your starting library</h2><p>Choose which library to open first.</p>${btn("manage", systems.length ? "Manage libraries" : "Add library")}${missing()}${systems.length ? startupOptions().map(startupRadio).join("") : ""}`
         : step === 1
           ? `<h2>How do you want to browse?</h2><br>${tiles(draft.view, "draft")}`
           : `<h2>Ready to play</h2><p>${systems.length ? startupName(draft.system) + " · " + labels.view[draft.view] : "Local game picker"}</p>${row("Keep recent games", "Remember the last 30 launches per system.", `<input type="checkbox" name="recent" aria-label="Keep recent games" ${draft.history ? "checked" : ""}>`)}`
@@ -1371,6 +1373,8 @@ async function action(command) {
       return notify("");
     case "details":
       return details(k);
+    case "manage":
+      return (await import("./manage.mjs")).openManager();
     case "refresh": {
       if (loading) return;
       const before = revision;

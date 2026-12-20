@@ -51,7 +51,7 @@ export function decorateSpotlight(item, shortLabel) {
   }
 }
 
-export function setupVersions({ play, heart, photo, label, groupDisks }) {
+export function setupVersions({ play, heart, photo, label, groupDisks, collectionButton, filters }) {
   const dialog = document.createElement("dialog");
   dialog.id = "versions-dialog";
   dialog.setAttribute("aria-labelledby", "versions-title");
@@ -101,6 +101,7 @@ export function setupVersions({ play, heart, photo, label, groupDisks }) {
     format.textContent = item.set
       ? item.set.length + " disks"
       : item.format.toUpperCase();
+    if (item.folder) format.textContent += " · " + item.folder;
     copy.append(name, format);
 
     const star = template.querySelector(".favourite").cloneNode(true);
@@ -124,6 +125,7 @@ export function setupVersions({ play, heart, photo, label, groupDisks }) {
     const actions = document.createElement("div");
     actions.className = "version-actions";
     actions.append(launch, star);
+    if (collectionButton) actions.append(collectionButton(item));
     row.append(photo(item, "screen"), copy, actions);
     return row;
   }
@@ -134,6 +136,7 @@ export function setupVersions({ play, heart, photo, label, groupDisks }) {
       ? "disks"
       : "games";
     const params = new URLSearchParams({
+      ...selection.filters,
       system: item.system,
       filter,
       versions: item.id,
@@ -180,7 +183,7 @@ export function setupVersions({ play, heart, photo, label, groupDisks }) {
     const origin = event.target.closest("button[data-versions]");
     const group = groupedTitles.get(origin);
     if (!group || dialog.open) return;
-    active = { ...group, origin, controller: new AbortController(), offset: 0 };
+    active = { ...group, origin, controller: new AbortController(), offset: 0, filters: filters?.() };
     title.textContent = group.title;
     platform.textContent = label(group.item.system);
     list.replaceChildren();

@@ -5,6 +5,7 @@ locally installed Chrome: python tools/screenshots.py
 """
 import json
 import os
+import secrets
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -47,11 +48,16 @@ def demo_environment(folder):
         prefix = f"REPLAY_{system.upper()}"
         env[prefix + "_DIR"] = str(source)
         env[prefix + "_INDEX"] = str(index)
+    games = folder / "games"
+    for name in ("Game Gear", "Sega Saturn", "Atari 2600"):
+        (games / name).mkdir(parents=True)
+    env.update(REPLAY_LIBRARY_ROOT=str(games), REPLAY_LIBRARY_STATE=str(folder / "state"),
+               REPLAY_LIBRARY_TOKEN=secrets.token_urlsafe(), REPLAY_ART_DIR=str(folder / "art"))
     return env
 
 
-def capture(browser, url):
-    page = browser.new_page(viewport={"width": 1360, "height": 1191})
+def capture(browser, url, key):
+    page = browser.new_page(viewport={"width": 1360, "height": 1260})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url) else route.abort())
@@ -62,8 +68,17 @@ def capture(browser, url):
     page.mouse.move(0, 0)
     page.screenshot(
         path=OUTPUT / "shelf.png", animations="disabled",
-        clip={"x": 110, "y": 0, "width": 1140, "height": 1191},
+        clip={"x": 110, "y": 0, "width": 1140, "height": 1260},
     )
+
+    page.get_by_role("button", name="Collections for Amber Aqueduct.md").click()
+    editor = page.locator("#collections-dialog")
+    editor.get_by_label("Collection name").fill("Weekend favourites")
+    editor.get_by_role("button", name="Create and add").click()
+    editor.get_by_role("checkbox", name="Weekend favourites").wait_for()
+    page.mouse.move(0, 0)
+    editor.screenshot(path=OUTPUT / "collections.png", animations="disabled")
+    page.keyboard.press("Escape")
 
     page.set_viewport_size({"width": 1360, "height": 940})
     page.get_by_role("button", name="All systems", exact=True).click()
@@ -101,6 +116,19 @@ def capture(browser, url):
     page.get_by_role("button", name="All systems", exact=True).click()
     assert catalogue.bounding_box()["width"] <= 390
     expect(catalogue.get_by_role("searchbox", name="Search systems")).to_be_visible()
+    page.set_viewport_size({"width": 1152, "height": 900})
+    page.goto(url + "settings#library")
+    page.get_by_role("button", name="Manage libraries").click()
+    dialog = page.locator(".rp-manage")
+    dialog.get_by_label("Admin key").fill(key)
+    dialog.get_by_role("button", name="Sign in").click()
+    dialog.get_by_role("button", name="Add folders").click()
+    for name in ("Game Gear", "Sega Saturn", "Atari 2600"):
+        dialog.get_by_role("checkbox", name="Select " + name).check()
+    dialog.get_by_role("button", name="Review selection (3)").click()
+    dialog.get_by_role("checkbox", name="Scan these folders daily").check()
+    page.mouse.move(0, 0)
+    dialog.screenshot(path=OUTPUT / "libraries.png", animations="disabled")
     assert not errors, errors
 
 
@@ -115,7 +143,7 @@ def main():
                 url = server.stdout.readline().split()[-1]
                 browser = playwright.chromium.launch(channel="chrome")
                 try:
-                    capture(browser, url)
+                    capture(browser, url, env["REPLAY_LIBRARY_TOKEN"])
                 finally:
                     browser.close()
             finally:

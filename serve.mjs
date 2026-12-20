@@ -57,6 +57,7 @@ const assets = new Map([
   ...[
     "style.css",
     "browse.css",
+    "manage.css", "manage.mjs", "collections.mjs", "collections.css",
     "catalogue.css",
     "catalogue.mjs",
     "art-manager.mjs",
@@ -103,7 +104,7 @@ export function localServer(options) {
       return res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" })
         .end(JSON.stringify([...corePaths.keys()]));
     if ((req.method === "GET" && req.url.startsWith("/api/")) ||
-        (req.method === "POST" && req.url.startsWith("/api/artwork/")))
+        (req.method === "POST" && (req.url.startsWith("/api/artwork/") || req.url.startsWith("/api/manage/"))))
       return api(req, res);
     const path = assets.get(req.url);
     if (req.method !== "GET" || !path) return res.writeHead(404).end();

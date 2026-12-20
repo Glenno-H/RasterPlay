@@ -1,4 +1,5 @@
-#show-catalogue {
+#add-library { margin-top: 12px; }
+#add-library, .catalogue-setup .system-browse, #show-catalogue {
   flex: none;
   min-height: 40px;
   gap: 8px;
@@ -9,7 +10,7 @@
   color: #281e42;
   white-space: nowrap;
 }
-#show-catalogue:hover {
+#add-library:hover, .catalogue-setup .system-browse:hover, #show-catalogue:hover {
   background: #e9e0ff;
 }
 #show-catalogue svg {
@@ -284,3 +285,6 @@ html:has(.systems-catalogue[open]) {
   .catalogue-query,
   .catalogue-filter { width: 100%; flex: auto; }
 }
+
+.catalogue-setup details { margin-top: 20px; }
+.catalogue-setup summary { cursor: pointer; }

@@ -3,50 +3,22 @@ import { artworkManager } from "./art-jobs.mjs";
 import { attachArtwork } from "./artwork-cache.mjs";
 import { gamePage, gameQuery, normalizeSearch as normalize } from "./game-search.mjs";
 import { maxCpcBytes, programs } from "./app/disk.mjs";
-import { emulatorSystems, indexedFormats, validRom } from "./app/systems.mjs";
+import { emulatorSystems, validRom } from "./app/systems.mjs";
 import { zipSingle } from "./app/zip.mjs";
 import { constants } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 
-const cpc = new Set([
-  "dsk",
-  "cdt",
-  "voc",
-  "wav",
-  "sna",
-  "cpr",
-  "crt",
-  "rom",
-  "bin",
-  "tap",
-  "tzx",
-  "zip",
-  "7z",
-  "rar",
-  "mfi",
-  "hfe",
-  "ipf",
-  "dsk.gz",
-]);
-const media = { cpc, amiga: new Set(["adf", "hdf", "dms"]) };
-for (const id of emulatorSystems.keys()) media[id] = new Set(indexedFormats(id));
-const systems = Object.keys(media);
-function playable(system, format) {
-  if (system === "cpc") return format === "dsk";
-  return media[system].has(format);
-}
+import { systems, formatOf, playable } from "./formats.mjs";
+import { openFolder, hidden } from "./scan-files.mjs";
+import { metadata } from "./organiser.mjs";
+import { libraryManager } from "./library-manager.mjs";
+export { formatOf };
+
 // Stable IDs: CPC and Amiga keep their historical form.
 export const entryKey = (system, path) =>
   system === "cpc" ? path : system + "/" + path;
-export function formatOf(name, system = "cpc") {
-  const ext = name.toLowerCase().endsWith(".dsk.gz")
-    ? "dsk.gz"
-    : extname(name).slice(1).toLowerCase();
-  return media[system].has(ext) ? ext : null;
-}
-
 function paths(system) {
   const prefix = "REPLAY_" + system.toUpperCase();
   return {
@@ -134,12 +106,15 @@ async function loadIndex({ root, index, system }) {
         .some((part) => !part || part.startsWith(".") || part.startsWith("@"))
     )
       throw Error("Invalid media path");
+    if (path.split("/").some(hidden)) continue;
     const name = basename(path);
     const id = createHash("sha256")
       .update(entryKey(system, path))
       .digest("hex")
       .slice(0, 32);
-    const item = { id, name, format, playable: playable(system, format) };
+    const { region, genre, year } = metadata(path);
+    const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    const item = { id, name, format, playable: playable(system, format), folder, region, genre, year };
     entries.set(id, { path, item, search: normalize(name) });
   }
   const info = summary(data);
@@ -161,7 +136,17 @@ async function loadIndex({ root, index, system }) {
 function cachedIndex(art) {
   let revision, current;
   return async (config) => {
-    const s = await stat(config.index);
+    if (!config.root || !config.index || !isAbsolute(config.root) || !isAbsolute(config.index) ||
+        resolve(config.root) === "/") throw Error("Invalid library configuration");
+    let s = await stat(config.index);
+    if (config.original) {
+      // A later scheduled host scan supersedes an administrator's on-demand scan.
+      const original = await stat(config.original).catch(() => null);
+      if (original && original.mtimeMs >= s.mtimeMs) {
+        s = original;
+        config = { ...config, index: config.original };
+      }
+    }
     const key = [s.ino, s.mtimeMs, s.size].join("/");
     if (key !== revision) {
       revision = key;
@@ -220,7 +205,7 @@ async function openDisk(root, path) {
   const flags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW;
   const parts = path.split("/");
   const name = parts.pop();
-  let dir = await open(root, flags | O_DIRECTORY);
+  let dir = await openFolder(root);
   try {
     for (const part of parts) {
       const child = await open(
@@ -313,13 +298,43 @@ async function readDisk({ root, system }, path) {
   }
 }
 
+function facets(libraries) {
+  const sets = { folder: new Set(), region: new Set(), genre: new Set(), year: new Set() };
+  for (const [, library] of libraries) {
+    for (const { item } of library.entries.values()) {
+      if (!sets.folder.has(item.folder)) {
+        let path = item.folder;
+        sets.folder.add(path);
+        while (path.includes("/")) {
+          path = path.slice(0, path.lastIndexOf("/"));
+          sets.folder.add(path);
+        }
+      }
+      if (item.region) sets.region.add(item.region);
+      if (item.genre) sets.genre.add(item.genre);
+      if (item.year) sets.year.add(item.year);
+    }
+  }
+  const collator = new Intl.Collator("en", { numeric: true });
+  return Object.fromEntries(Object.entries(sets).map(([k, set]) => [k, [...set].sort(collator.compare)]));
+}
+
 export function libraryApi(options) {
   const readers = new Map();
-  const manager = artworkManager(readers, system => readers.get(system)(configuration(system)), options);
+  const readLibrary = system => readers.get(system)(librariesConfig.get(system));
+  const manager = artworkManager(readers, readLibrary, options);
+  const librariesConfig = new Map();
   for (const system of systems) {
     const { root, index } = paths(system);
-    if (root || index) readers.set(system, cachedIndex(manager));
+    if (root || index) {
+      librariesConfig.set(system, { root, index, system });
+      readers.set(system, cachedIndex(manager));
+    }
   }
+  const managed = libraryManager(librariesConfig, readLibrary, system => {
+    if (librariesConfig.has(system)) readers.set(system, cachedIndex(manager));
+    else readers.delete(system);
+  }, manager);
   return async (req, res) => {
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
@@ -331,29 +346,32 @@ export function libraryApi(options) {
     try {
       const json = (data) =>
         res
-          .writeHead(200, { "Content-Type": "application/json; charset=utf-8" })
+          .writeHead(res.statusCode, { "Content-Type": "application/json; charset=utf-8" })
           .end(JSON.stringify(data));
       const url = new URL(req.url, "http://localhost");
+      if (url.pathname.startsWith("/api/manage/"))
+        return await managed.handle(req, res, url, json);
       if (url.pathname.startsWith("/api/artwork/"))
         return await manager.handle(req, res, url.pathname.slice("/api/artwork/".length));
       if (req.method !== "GET") return fail(405);
       if (url.pathname === "/api/systems") return json([...readers.keys()]);
-      if (url.pathname === "/api/games") {
+      if (url.pathname === "/api/games" || url.pathname === "/api/facets") {
         const search = gameQuery(url.searchParams, readers);
         if (!search) return fail(400);
         const selected = search.system === "all" ? [...readers.keys()] : [search.system];
         const results = await Promise.allSettled(selected.map(async system =>
-          [system, await readers.get(system)(configuration(system))]));
+          [system, await readLibrary(system)]));
         const libraries = [], unavailable = [];
         for (const [i, result] of results.entries()) {
           if (result.status === "fulfilled") libraries.push(result.value);
           else unavailable.push(selected[i]);
         }
+        if (url.pathname === "/api/facets") return json(facets(libraries));
         return libraries.length ? json(gamePage(search, libraries, unavailable)) : fail(503);
       }
       const system = url.pathname.split("/")[2];
       if (!readers.has(system)) return fail(404);
-      const config = configuration(system);
+      const config = librariesConfig.get(system);
       const library = await readers.get(system)(config);
       if (url.pathname === "/api/" + system + "/summary")
         return json({ ...library.info, artwork: library.coverage });

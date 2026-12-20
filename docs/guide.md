@@ -12,7 +12,7 @@ RasterPlay opens **All games** across the connected libraries. Type a title or p
 
 Releases with common filename tags share one card per system. **Versions** lists the full filenames and lets you launch or favourite a specific release. **All files** shows every individual file, including unsupported media. Grouping uses filenames, so unusual names may split a game or group unrelated editions. The scanner leaves files untouched.
 
-Open **All systems** beside the System filter. Search the illustrated catalogue by machine, emulator or file extension. Each card shows which player is installed and whether a server library is available. Use **Choose file** on a card to launch a game from this device. **Browse library** opens indexed games on the server. **Library setup** lists the folder, index and scan command for that machine.
+Open **All systems** beside the System filter. Search the illustrated catalogue by machine, emulator or file extension. Each card shows which player is installed and whether a server library is available. Use **Choose file** on a card to launch a game from this device. **Browse library** opens indexed games on the server. **Library setup** opens the shared library wizard for that machine and includes manual server instructions.
 
 For the original CPC player use **Choose file** to read a local, uncompressed .dsk in browser memory. No file upload or write-back takes place. RasterPlay automatically starts a single candidate, the only BASIC loader alongside binary files, or a `DISC` or `DISC.#` launcher alongside binary files. For the Le 5ème Axe releases containing only `AXE.BIN`, `JEU.BIN` and `SCROLL.BIN` as launch candidates, it selects `JEU.BIN`. For ambiguous disks select a file, or pick the catalogue or manual filename option. After a failed launch use Back to try a different program. The guess is based on the CP/M directory, not a guarantee that a program runs. RasterPlay reads standard (`MV - CPC…`) and extended (`EXTENDED…`) CPC DATA and SYSTEM disks, including the CPCE and CNGSOFT header spellings, with up to 84 tracks per side and nine or ten 512-byte sectors per formatted track, numbered in AMSDOS order. Extended disks may mix 512-byte and 1,024-byte sectors, including the system track used by Le 5ème Axe. Directory entries still require 512-byte sectors. Unformatted extended tracks may be omitted or represented by an empty track header. On two-sided images the launcher reads the directory from side A and sends the original image to the emulator. Copy-protected layouts stall in RVMPlayer, so a track with custom sector IDs, another sector count or weak (multiple-copy) sectors stops with a copy-protection message before emulation. Try a standard disk image you have permission to use. Tapes, archives and disk swapping are out of scope.
 
@@ -26,6 +26,62 @@ Open the gear in the library or visit `/settings`. Use the same browser and site
 - **CPC play controls**: RVMPlayer’s toolbar provides fullscreen and information plus the enabled picture, pause and volume controls; F11 also toggles fullscreen. Standard gamepad buttons work, but cannot be remapped. In-game controls stay with the emulator.
 - **Emulators** sets CPC startup program, starting picture (Sharp HD or CRT/TV), starting volume, toolbar picture/pause/volume controls, and advanced loading timing. Command delay is the wait before typing the launch command; loading fast-forward runs frames quickly before normal play. Both are in 50 fps frames, default to 160 and 490, and apply on the next launch or Restart along with the other CPC defaults. Keep the defaults unless a disk needs different timing. It also sets the default Amiga model, Chip RAM, floppy speed, firmware and curated machine options. Search for an Amiga release to set its overrides for just that game. You can also use **Game settings** below the running Amiga, save in the new tab, then choose **Restart** in the player. Restart discards the current session. Select **Use system defaults** to remove an override.
 - **Library**, **Artwork** and **Server** read existing indexes. Refresh reads the latest counts without scanning the media directories. File counts include editions and disk parts. A readable index does not confirm that the media is online. Folder mapping, scans and artwork imports remain server-side operations.
+
+## Shared library setup
+
+The browser shows folders that the server owner has made available. On Linux, mount your NAS share read-only or choose an existing directory. Set the following variables in the same environment that starts RasterPlay. Use an existing local directory for organised copies if you want to enable copying.
+
+```sh
+export REPLAY_LIBRARY_ROOT="$HOME/Games"
+export REPLAY_LIBRARY_STATE="$HOME/.local/state/rasterplay"
+export REPLAY_SORT_DIR="$HOME/Organised-Games"
+mkdir -p -m 700 "$REPLAY_LIBRARY_STATE" "$REPLAY_SORT_DIR"
+node serve.mjs
+```
+
+Only the first setting is needed for shared browsing. A `games` folder in the server's working directory also enables management. State defaults to `.rasterplay` there. Keep state on private, writable, persistent local storage outside every game folder. It contains the folder mappings, indexes and administrator sessions. Protect it from other users and keep it across upgrades. A host with no configured games root and no `games` folder still works with the single-file picker and existing command-line libraries.
+
+### Pair a browser
+
+1. Open **Settings → Library → Add library** or **Manage libraries**. On an empty installation there is also an **Add library** button on the home screen.
+2. Choose **Pair this browser**. The displayed request expires in ten minutes.
+3. On the host, as the service operator, run `node approve-library.mjs CODE` from the project directory with the same `REPLAY_LIBRARY_STATE`. Replace CODE with the code on the requesting device. Approve only requests you recognise. Return to the browser and leave the dialog open until it connects.
+
+You can instead supply a long random secret using `REPLAY_LIBRARY_TOKEN` in your service's private environment. Use the admin key prompt in that case. Rotating the key and restarting invalidates previous key-based sessions. Never put keys in URLs, screenshots, issues or source files.
+
+Administrator access belongs to the browser for up to 30 days. Switching player profiles leaves that access in place. Use **Sign out** in the library manager before handing over the device. To revoke all authorisations, stop the server, remove the `session-*`, `request-*` and `approved-*` files from the private state directory, then restart. Leave the registry and indexes in place.
+
+Pairing protects folder management and the organiser. Everyone who can reach the server can still browse and download indexed files, and use enabled artwork controls. Use a trusted private network and HTTPS. The server validates the browser origin against its connection scheme and host. A proxy must preserve the host and provide HTTPS to the Node listener for HTTPS clients.
+
+### Add, refresh or disconnect
+
+Choose **Add folders** and select one folder per system. Review the suggestions and correct any ambiguous names. Each system takes one folder. Its contents can be arranged at multiple levels, for example `SNES/Europe/Racing/A`. Separate systems cannot share or nest their selected folders. A mixed folder needs organising first.
+
+Select **Add and scan**. If any selected folder fails to scan or contains no matching files, RasterPlay keeps the prior configuration. Finish with **Done** to refresh the page. Other players can reload to see new systems. No server restart is needed for UI changes.
+
+- **Scan these folders daily** enables a daily refresh while RasterPlay runs. The scheduler checks once an hour. You can also select **Rescan** at any time.
+- **Download missing covers after scanning** appears if [artwork downloads](#download-artwork) are enabled. Only supported systems from this batch are queued. An existing artwork job takes priority.
+- **Edit folder** changes a mapping or its scan schedule. **Remove folder** disconnects a library and leaves the game files alone. Libraries configured through environment variables stay under host control. Their manual scans use separate local indexes until a newer host scan takes over.
+- Folder browsing and scanning skip symlinks, hidden folders, NAS housekeeping directories, `_bios` and `ARCHIVE`. The last two names are ignored regardless of case. Only share folders that are suitable for every player.
+
+## Library organiser
+
+Choose **Library organiser**, select a source folder, then choose the order of any extra levels under the system folder. For example, **Region → Genre → First letter** can produce `snes/Europe/Racing/A`. Preview the result, check uncertain assignments and edit or skip individual files. Name-based suggestions and file extensions are hints. Archive names and shared formats often need manual review. Recognised multi-file sets and firmware are skipped. Keep original sets together.
+
+The preview checks for identical content within a system and highlights conflicting names. It never overwrites existing files. Unknown metadata becomes an **Unknown** folder. Overrides determine the proposed layout for that operation. They do not rewrite game files or add permanent catalogue metadata.
+
+- With no destination configured, the organiser offers preview only. Enable **Copy files** using `REPLAY_SORT_DIR` as shown above. The destination must be a separate writable directory on a local filesystem supporting hard links and directory sync. The default quota is 2 GiB, adjustable with `REPLAY_SORT_MAX_BYTES` in bytes. Keep at least 1 GiB free beyond the planned copies.
+- **Move files** requires an explicit `REPLAY_ALLOW_MOVE=1` and writable source. Use this only with an exclusively managed, backed-up staging area. Leave it off for shared NAS collections. Moving removes originals after copying. If an operation partly fails, read the per-file report before trying again.
+- **Undo last operation** is available in the same tab for up to one hour, while the same server process and administrator session are active. Changed files are protected. The undo log is temporary. Keep your own backups.
+- Use **Add folders → Organised copies** to connect newly sorted games, or rescan an existing mapping. The organiser handles up to 40,000 entries per inventory, 18 folder levels, 2 GiB per file and 32 GiB of duplicate checking per preview. Select a smaller source if you hit a limit. Previews expire after 15 minutes.
+
+## Collections and filters
+
+Use the folder-plus button on a game, or choose a specific release in **Versions**. Create a collection or tick several existing collections and save. **Manage collections** lets you rename or delete lists. A collection can hold 200 individual releases across systems. Switching to it shows the exact selected files.
+
+Collections belong to the active player in this browser. They survive reloads and use no extra game storage. Removing a membership or deleting a collection never deletes files. Moving or renaming a game changes its path-based identifier and may break links to favourites, collections and saves.
+
+Open **Filters** to narrow search by folder, region, genre or year. Selecting a folder includes descendants. **Library root** selects only files directly inside the system folder. RasterPlay reads recognised folder names and filename tags such as `(Japan)`, `(1994)`, `[genre=Racing]` and `[publisher=Example]`. It does not look up missing metadata online.
 
 ## Read-only libraries
 
@@ -48,7 +104,7 @@ The combined **Recent** view shows the latest 30 games across systems. Earlier v
 
 Scroll continuously or drag the scrollbar to any part of the results. RasterPlay keeps up to 90 entries mounted. Back restores your previous place. Press **/** to search, use **Favourites** to find saved files and **All files** to include other indexed formats. Favourites are stored by relative path in the current browser, up to 200 per system. Renaming or moving a file changes its ID. For CPC, **Play** fetches one indexed DSK and checks its layout on demand. Back returns to the results with the program picker available. A DSK extension alone cannot guarantee the game will run.
 
-The server has no login. Anyone with access can read indexed filenames and download indexed disk images. Keep the service private. The web process needs only read access to games, indexes and imported artwork. If you enable artwork downloads, give the process its own separate writable directory. Give the scanner write access to the local index directory and restrict directory access to the appropriate accounts.
+Playing games requires no login. Anyone with access can read indexed filenames and download indexed disk images. Keep the service private. The web process needs only read access to games, indexes and imported artwork. If you enable artwork downloads, give the process its own separate writable directory. Give the scanner write access to the local index directory and restrict directory access to the appropriate accounts.
 
 ## Download artwork
 
@@ -205,6 +261,8 @@ The browser tests use desktop Google Chrome, Python 3.10+, Playwright and Pillow
 - Run `node --test tests/*.test.mjs` for DSK parsing, commands, rescans, search, file access, synthetic Kickstart validation and portable-artifact freshness tests.
 - Run `python3 tests/catalogue_browser.py` for the supported systems, installed players, connected library counts and responsive layout.
 - Run `python3 tests/art_manager_browser.py` for artwork downloads and manual selections against a simulated provider.
+- Run `python3 tests/manage_browser.py` for pairing, folder assignment, editing, rescan, copy, move and undo using temporary files.
+- Run `python3 tests/collections_browser.py` for player isolation, membership, version selection and filters.
 - Run `python3 tests/settings_browser.py` for setup, profile isolation, shortcuts, per-game overrides, mobile layout and storage failure handling.
 - Run `python3 tests/universal_browser.py` for combined searches, grouped releases, version selection, multi-system launches, favourites and recent games.
 - Run `python3 tests/views_browser.py` for Shelf, List, Spotlight, search, view persistence, scroll jumps, favourites and recent launches.

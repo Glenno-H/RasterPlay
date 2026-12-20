@@ -201,13 +201,13 @@ export function artworkManager(readers, read, {
     if (!signal.aborted) store.save(current);
   }
 
-  function command(action, data) {
+  function command(action, data, selected) {
     if (action === "start") {
       if (active(job)) throw problem(409, "Finish or cancel the current download first.");
       const { system, provider, kinds: wanted } = data;
       if (!Array.isArray(wanted) || !wanted.length || !wanted.every(k => kinds.includes(k)))
         throw problem(400, "Choose artwork types.");
-      const systems = [...readers.keys()].filter(s => (system === "all" || s === system) &&
+      const systems = [...readers.keys()].filter(s => (selected ? selected.includes(s) : system === "all" || s === system) &&
         choices(s, provider, wanted).length);
       if (!systems.length) throw problem(400, "Choose a connected library and available provider.");
       job = { id: randomUUID(), systems, provider, kinds: [...new Set(wanted)], processed: 0,
@@ -278,6 +278,17 @@ export function artworkManager(readers, read, {
     return { ok: true };
   }
   return {
+    get enabled() { return !!store; },
+    startCovers(selected) {
+      if (!store) return "Artwork downloads are disabled.";
+      if (active(job)) return "Another download is active. Start covers from Artwork later.";
+      try {
+        const { job } = command("start", { provider: "all", kinds: ["cover"] }, selected);
+        return "Downloading missing covers for " + job.systems.length + " supported libraries.";
+      } catch {
+        return "Couldn't start covers. Check provider availability in Artwork.";
+      }
+    },
     attach(system, library) {
       try { store?.attach(system, library); }
       catch {

@@ -13,7 +13,14 @@ export function gameQuery(params, readers) {
   const ids = rawIds === null ? null : [...new Set(rawIds ? rawIds.split(",") : [])];
   const order = params.get("order");
   const versions = params.get("versions");
+  const members = params.get("collection");
+  const collection = members === null ? null : new Set(members ? members.split(",") : []);
+  const facets = ["folder", "region", "genre", "year"].filter(k => params.has(k))
+    .map(k => [k, params.get(k)]);
   if (
+    (collection && (collection.size > 200 ||
+      [...collection].some(ref => !/^[a-z0-9]+:[a-f0-9]{32}$/.test(ref)))) ||
+    facets.some(([key, value]) => value.length > (key === "folder" ? 4096 : 255)) ||
     (system !== "all" && !readers.has(system)) || q.length > 160 ||
     !filters.has(filter) || !Number.isSafeInteger(offset) || offset < 0 ||
     !Number.isInteger(limit) || limit < 1 || limit > 100 ||
@@ -21,7 +28,7 @@ export function gameQuery(params, readers) {
     (order !== null && (order !== "recent" || !ids)) ||
     (versions !== null && (!validId.test(versions) || ids))
   ) return null;
-  return { system, q: normalizeSearch(q), filter, limit, offset, ids, order, versions };
+  return { system, q: normalizeSearch(q), filter, limit, offset, ids, order, versions, collection, facets };
 }
 
 export function normalizeSearch(text) {
@@ -240,13 +247,20 @@ export function gamePage(query, libraries, unavailable) {
     page.disks += index.disks.size;
     page.games += index.games.size;
   }
+  const restricted = query.collection || query.facets?.length;
+  const matches = row => {
+    if (!restricted) return true;
+    if (query.collection && !query.collection.has(row.system + ":" + row.item.id)) return false;
+    return !query.facets?.some(([k, v]) => row.item[k] !== v &&
+      !(k === "folder" && v && row.item.folder.startsWith(v + "/")));
+  };
   if (versions) {
     for (const index of indexes) {
       const row = index.byId.get(versions);
       if (!row) continue;
-      const releases = filter === "games"
+      const releases = (filter === "games"
         ? index.games.get(row.title)
-        : index.disks.get(row.diskTitle);
+        : index.disks.get(row.diskTitle))?.filter(matches);
       if (releases) {
         page.total = releases.length;
         page.items = [...releases].sort(compareRelease).slice(offset, offset + limit)
@@ -257,7 +271,7 @@ export function gamePage(query, libraries, unavailable) {
     return page;
   }
 
-  if (!q && !ids) return defaultPage(page, query, indexes);
+  if (!q && !ids && !restricted) return defaultPage(page, query, indexes);
 
   const ranking = [];
   const score = scorer(q, ids ? "all" : filter);
@@ -268,7 +282,7 @@ export function gamePage(query, libraries, unavailable) {
     for (const id of ids) {
       for (const index of indexes) {
         const row = index.byId.get(id);
-        if (!row) continue;
+        if (!row || !matches(row)) continue;
         const rank = score(row);
         if (rank >= 0) record(row, row.diskTitle, rank, 1);
         break;
@@ -276,7 +290,8 @@ export function gamePage(query, libraries, unavailable) {
     }
   } else {
     for (const index of indexes) {
-      for (const [title, group] of index[filter]) {
+      for (const [title, entries] of index[filter]) {
+        const group = restricted ? entries.filter(matches) : entries;
         if (filter === "all") {
           for (const row of group) {
             const rank = score(row);

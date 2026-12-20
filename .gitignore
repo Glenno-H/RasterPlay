@@ -35,3 +35,6 @@ node_modules/
 *.sav
 *.srm
 .DS_Store
+
+# Private library indexes, admin pairing and sessions
+/.rasterplay/

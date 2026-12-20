@@ -111,6 +111,8 @@ export async function portablePage() {
     "<style>" + style + "</style>",
   );
   page = replaceOnce(page, '<link href="/browse.css" rel="stylesheet" />', "");
+  for (const file of ["collections", "manage"])
+    page = replaceOnce(page, `<link href="/${file}.css" rel="stylesheet" />`, "");
   const svgURL = (svg) =>
     "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64");
   page = replaceOnce(

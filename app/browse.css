@@ -299,6 +299,7 @@ html:has(#versions-dialog[open]) {
   overflow-wrap: anywhere;
 }
 .version-format {
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 12px;
 }

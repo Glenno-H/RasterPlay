@@ -193,8 +193,13 @@ function setupPanel(system) {
   code.textContent = `export ${prefix}_DIR=/mnt/games/${system.id}
 export ${prefix}_INDEX=/var/lib/rasterplay/${system.id}.json
 node scan.mjs ${system.id}`;
-  panel.append(
-    heading,
+  const action = button("system-browse", "Add library", async () => {
+    (await import("./manage.mjs")).openManager(system.id);
+  });
+  const instructions = element("details", "");
+  instructions.append(element("summary", "", "Manual server setup"));
+  panel.append(heading, element("p", "", "Choose a shared folder for this system. Subfolders are included."), action, instructions);
+  instructions.append(
     element("p", "", "Run these commands from the RasterPlay directory on the server. Replace the example paths with your read-only game folder and an index file in an existing writable directory outside the game folder."),
     code,
     element("p", "", "Use the same variables in the server or container environment. Restart RasterPlay when adding a library and reload this page. For an existing library, rerun the scan to refresh its index."),
@@ -363,6 +368,13 @@ export function createCatalogue({ browseLibrary, chooseFile, installed }) {
   return {
     async setLibraries(ids) {
       libraryIds = ids;
+      if (ids?.length === 0 && !document.querySelector("#add-library")) {
+        const add = button("catalogue-trigger", "Add library", async () => {
+          (await import("./manage.mjs")).openManager();
+        });
+        add.id = "add-library";
+        document.querySelector("#personal").append(add);
+      }
       // Keep connected libraries at the front while retaining alphabetical order within each group.
       if (ids?.length) {
         const connected = cards.filter(item => ids.includes(item.system.id));
