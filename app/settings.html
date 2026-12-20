@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Settings · RasterPlay</title>
+    <link rel="icon" type="image/svg+xml" href="/brand/favicon-on-dark.svg" />
+    <link rel="stylesheet" href="/settings.css" />
+    <script type="module" src="/settings.mjs"></script>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <div class="line">
+          <a href="/" aria-label="RasterPlay home"
+            ><img
+              src="/brand/wordmark-on-dark.svg"
+              alt="RasterPlay"
+              width="174"
+              height="30" /></a
+          ><span class="sep">/</span><span class="crumb">Settings</span>
+        </div>
+        <div class="right">
+          <a class="back" href="/">← Library</a
+          ><a href="#users" class="id" aria-label="Switch player"
+            ><span class="avatar"></span><span class="username"></span
+          ></a>
+        </div>
+      </header>
+      <div class="layout">
+        <nav aria-label="Settings"></nav>
+        <main>
+          <div id="warning" role="alert" hidden></div>
+          <div id="page"><p>Loading settings…</p></div>
+          <div id="feedback"><div id="toast" role="status"></div></div>
+        </main>
+      </div>
+      <div class="foot">
+        <span>Player preferences are saved in this browser.</span
+        ><a class="back" href="/">Back to library</a>
+      </div>
+    </div>
+    <dialog aria-labelledby="dialog-title"><form id="edit"></form></dialog>
+  </body>
+</html>

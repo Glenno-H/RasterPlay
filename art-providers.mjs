@@ -1,0 +1,365 @@
+// Provider requests use public system catalogues. ROM filenames are matched locally.
+import { createHash } from "node:crypto";
+
+const api = "https://api.github.com/repos/";
+const raw = "https://raw.githubusercontent.com/";
+const slotArt = "https://felipecpaiva.github.io/slot-nes-snes-art/";
+export const imageHosts = ["raw.githubusercontent.com", "felipecpaiva.github.io"];
+const kinds = ["cover", "screen", "title", "logo"];
+const libretroSystems = {
+  cpc: "Amstrad - CPC",
+  amiga: "Commodore - Amiga",
+  nes: "Nintendo - Nintendo Entertainment System",
+  snes: ["Nintendo - Super Nintendo Entertainment System", "Nintendo - Satellaview"],
+  n64: "Nintendo - Nintendo 64",
+  gb: "Nintendo - Game Boy",
+  gbc: "Nintendo - Game Boy Color",
+  gba: "Nintendo - Game Boy Advance",
+  megadrive: "Sega - Mega Drive - Genesis",
+  mastersystem: "Sega - Master System - Mark III",
+  gamegear: "Sega - Game Gear",
+  sg1000: "Sega - SG-1000",
+  sega32x: "Sega - 32X",
+  pce: "NEC - PC Engine - TurboGrafx 16",
+  atari2600: "Atari - 2600",
+  atari7800: "Atari - 7800",
+  c64: "Commodore - 64",
+  zxspectrum: "Sinclair - ZX Spectrum",
+  wonderswan: ["Bandai - WonderSwan", "Bandai - WonderSwan Color"],
+  ngp: ["SNK - Neo Geo Pocket", "SNK - Neo Geo Pocket Color"],
+  vb: "Nintendo - Virtual Boy",
+  doom: "DOOM",
+  sgx: "NEC - PC Engine SuperGrafx",
+  zx81: "Sinclair - ZX 81",
+  atari5200: "Atari - 5200",
+  lynx: "Atari - Lynx",
+  jaguar: "Atari - Jaguar",
+  coleco: "Coleco - ColecoVision",
+  intv: "Mattel - Intellivision",
+  vic20: "Commodore - VIC-20",
+  plus4: "Commodore - Plus-4",
+  pet: "Commodore - PET",
+  cpcalt: "Amstrad - CPC",
+  fds: "Nintendo - Family Computer Disk System",
+  nds: "Nintendo - Nintendo DS",
+  psx: "Sony - PlayStation",
+  saturn: "Sega - Saturn",
+  segacd: "Sega - Mega-CD - Sega CD",
+  pcecd: "NEC - PC Engine CD - TurboGrafx-CD",
+  pcfx: "NEC - PC-FX",
+  "3do": "The 3DO Company - 3DO",
+  arcade: "FBNeo - Arcade Games",
+  mame: "MAME",
+  dos: "DOS",
+  psp: "Sony - PlayStation Portable",
+  "3ds": "Nintendo - Nintendo 3DS",
+};
+export const providers = [
+  { id: "libretro", name: "Libretro", systems: Object.keys(libretroSystems), kinds },
+  { id: "progetto-snaps", name: "progetto-SNAPS", systems: ["arcade", "mame"], kinds: ["screen", "title"] },
+  { id: "slot-art", name: "Slot Art (ScreenScraper)", systems: ["nes", "snes"], kinds: ["logo"] },
+];
+
+const directories = new Map([
+  ["Named_Boxarts", "cover"], ["Named_Snaps", "screen"],
+  ["Named_Titles", "title"], ["Named_Logos", "logo"],
+]);
+const imageFile = /^([^/\\\u0000-\u001f]{1,240})\.(png|jpe?g|webp)$/iu;
+const segment = encodeURIComponent;
+
+function entry(name, kind, url, hints = {}) {
+  return {
+    id: createHash("sha256").update(kind + "\0" + url).digest("hex"),
+    name, kind, url, ...hints,
+  };
+}
+
+async function readText(url, { signal, fetchImpl }, limit = 20 * 1024 * 1024) {
+  const timeout = AbortSignal.timeout(30000);
+  const response = await fetchImpl(url, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    redirect: "error", headers: { "User-Agent": "RasterPlay-Artwork" },
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    if (response.status === 429 || response.headers.get("x-ratelimit-remaining") === "0")
+      throw Error("Artwork catalogue provider rate limit reached. Try again later.");
+    throw Error("Artwork catalogue request failed (HTTP " + response.status + ")");
+  }
+  if (!response.body || Number(response.headers.get("content-length")) > limit) {
+    await response.body?.cancel();
+    throw Error("Artwork catalogue is missing or exceeds its size limit");
+  }
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.byteLength;
+    if (length > limit) throw Error("Artwork catalogue exceeds its size limit");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, length).toString("utf8");
+}
+
+async function tree(repository, ref, recursive, options) {
+  const endpoint = api + repository + "/git/trees/" + ref + (recursive ? "?recursive=1" : "");
+  const data = JSON.parse(await readText(endpoint, options));
+  if (!Array.isArray(data?.tree) || data.truncated || data.tree.length > 100000)
+    throw Error("Artwork catalogue tree is incomplete");
+  return data.tree;
+}
+
+const doomAliases = new Map([
+  ["Doom", "doom"],
+  ["Doom (v1.9)", "doom"],
+  ["Doom (v1.9) (Demo)", "doom1"],
+  ["Doom II - Hell on Earth", "doom2"],
+  ["Doom II - Hell on Earth (v1.9)", "doom2"],
+  ["Final Doom - Evilution", "tnt"],
+  ["Final Doom - The Plutonia Experiment", "plutonia"],
+  ["Freedoom - Phase 1 (v0.11.3)", "freedoom1"],
+  ["Freedoom - Phase 2 (v0.11.3)", "freedoom2"],
+]);
+
+function regularFile(record) {
+  return record?.type === "blob" && (record.mode === "100644" || record.mode === "100755") &&
+    typeof record.path === "string";
+}
+
+const database = raw + "libretro/libretro-database/HEAD/metadat/";
+const arcadeDats = new Map([
+  ["arcade", "fbneo-split/FBNeo%20-%20Arcade%20Games.dat"],
+  ["mame", "mame-nonmerged/MAME%202003-Plus.dat"],
+]);
+
+async function arcadeAliases(system, options) {
+  const aliases = new Map();
+  if (!arcadeDats.has(system)) return aliases;
+  const text = await readText(database + arcadeDats.get(system), options);
+  for (const block of text.split(/^game \($/m)) {
+    const name = /^\s*name "([^"\r\n]+)"\s*$/m.exec(block)?.[1];
+    const code = /^\s*rom \( name "?([a-z\d_-]{1,64})\.zip(?:"| )/im.exec(block)?.[1];
+    if (!name || !code) continue;
+    const key = fold(name);
+    aliases.set(key, aliases.has(key) && aliases.get(key) !== code ? null : code);
+  }
+  return aliases;
+}
+
+async function libretro(system, options) {
+  const repos = [libretroSystems[system]].flat();
+  const aliases = arcadeAliases(system, options);
+  const catalogues = repos.map(async (label, index) => {
+    const repo = "libretro-thumbnails/" + label.replaceAll(" ", "_");
+    const [records, arcadeNames] = await Promise.all([tree(repo, "HEAD", true, options), aliases]);
+    const entries = [];
+    for (const record of records) {
+      if (!regularFile(record)) continue;
+      const [folder, file, extra] = record.path.split("/");
+      const kind = directories.get(folder);
+      const name = file?.match(imageFile)?.[1];
+      if (extra !== undefined || !kind || !name) continue;
+      const hints = {};
+      if (system === "snes") hints.satellaview = index === 1;
+      if (system === "wonderswan") hints.format = index ? ".wsc" : ".ws";
+      if (system === "ngp") hints.format = index ? ".ngc" : ".ngp";
+      if (system === "doom" && doomAliases.has(name)) hints.alias = doomAliases.get(name);
+      if (arcadeNames.size && arcadeNames.get(fold(name))) hints.alias = arcadeNames.get(fold(name));
+      entries.push(entry(name, kind, raw + repo + "/HEAD/" + folder + "/" + segment(file), hints));
+    }
+    return entries;
+  });
+  return (await Promise.all(catalogues)).flat();
+}
+
+async function progetto(system, options) {
+  const repository = "AntoPISA/MAME_SnapTitles";
+  const [folders, aliases] = await Promise.all([
+    tree(repository, "HEAD", false, options), arcadeAliases(system, options),
+  ]);
+  const sets = new Set(aliases.values());
+  const images = await Promise.all([["snap", "screen"], ["titles", "title"]].map(async ([folder, kind]) => {
+    const ref = folders.find(item => item?.path === folder && item.type === "tree")?.sha;
+    if (typeof ref !== "string" || !/^[a-f\d]{40}$/.test(ref))
+      throw Error("progetto-SNAPS catalogue folder is missing");
+    const records = await tree(repository, ref, true, options);
+    const entries = [];
+    for (const record of records) {
+      // Software-list entries are in subdirectories, so exclude them from arcade.
+      if (!regularFile(record) || !/^[\da-z_-]{1,64}\.png$/i.test(record.path)) continue;
+      const name = record.path.slice(0, -4);
+      if (sets.has(name)) entries.push(entry(name, kind, raw + repository + "/HEAD/" + folder + "/" + record.path));
+    }
+    return entries;
+  }));
+  return images.flat();
+}
+
+// Slot Art publishes clear logos indexed by No-Intro CRC. Match titles with
+// the public DAT. The DAT and the licence belong to their respective sources.
+async function slotLogos(system, options) {
+  const folder = system === "nes" ? "NES" : "SNES";
+  const dat = database + "no-intro/" +
+    segment([libretroSystems[system]].flat()[0]) + ".dat";
+  const [indexText, titles] = await Promise.all([
+    readText(slotArt + "index.json", options, 2 * 1024 * 1024),
+    readText(dat, options, 8 * 1024 * 1024),
+  ]);
+  const index = JSON.parse(indexText);
+  if (!index || typeof index !== "object" || Array.isArray(index))
+    throw Error("Slot Art catalogue is invalid");
+  const entries = new Map();
+  const duplicates = new Set();
+  const extensions = system === "nes" ? /\.(?:nes|unh)$/i : /\.sfc$/i;
+  for (const match of titles.matchAll(/^\s*rom \( name "([^"\r\n]{1,245})" [^\r\n]*?\bcrc ([A-Fa-f\d]{8})\b/gm)) {
+    const [, name, crc] = match;
+    const key = crc.toUpperCase();
+    const expected = folder + "/wheel/" + key + ".png";
+    if (!extensions.test(name) || index[key]?.wheel !== expected || duplicates.has(key)) continue;
+    const stem = name.replace(extensions, "");
+    if (!entries.has(stem)) entries.set(stem, entry(stem, "logo", slotArt + expected));
+    duplicates.add(key);
+  }
+  return [...entries.values()];
+}
+
+export async function catalogue(providerId, systemId, { signal, fetchImpl = fetch } = {}) {
+  const provider = providers.find(({ id }) => id === providerId);
+  if (!provider?.systems.includes(systemId)) throw Error("Artwork provider does not support this system");
+  const options = { signal, fetchImpl };
+  const read = { libretro, "progetto-snaps": progetto, "slot-art": slotLogos };
+  const entries = await read[providerId](systemId, options);
+  if (!entries.length) throw Error("Artwork provider returned an empty catalogue");
+  return [...new Map(entries.map(item => [item.id, item])).values()];
+}
+
+const regions = new Map(Object.entries({
+  world: "world", usa: "usa", us: "usa", u: "usa",
+  europe: "europe", eu: "europe", e: "europe",
+  japan: "japan", jp: "japan", j: "japan",
+  germany: "germany", de: "germany",
+  france: "france", fr: "france", spain: "spain", es: "spain",
+  italy: "italy", it: "italy", brazil: "brazil", br: "brazil",
+  korea: "korea", kr: "korea", australia: "australia", au: "australia",
+  canada: "canada", ca: "canada", china: "china", cn: "china",
+  asia: "asia", taiwan: "taiwan", tw: "taiwan", uk: "uk", gb: "uk",
+  netherlands: "netherlands", nl: "netherlands", sweden: "sweden", se: "sweden",
+  russia: "russia", ru: "russia",
+}));
+const languages = /^(?:en|ja|fr|de|es|it|nl|pt|sv|no|da|fi|zh|ko|pl|ru|hu|cs)(?:\s*,\s*(?:en|ja|fr|de|es|it|nl|pt|sv|no|da|fi|zh|ko|pl|ru|hu|cs))*$/i;
+const regionPriority = ["world", "usa", "europe", "uk", "japan"];
+const suffix = /\s*(?:\(([^()]*)\)|\[([^\[\]]*)\])$/u;
+const regionAliases = new Map([
+  ["united states", "usa"], ["united kingdom", "uk"],
+  ["south korea", "korea"], ["ntsc-u", "usa"], ["ntsc-j", "japan"],
+]);
+
+function canonical(value) {
+  return value.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").trim();
+}
+
+function fold(value) {
+  return canonical(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function describe(stem) {
+  let title = stem.trim();
+  const location = new Set();
+  const variants = [];
+  let revision = "", year = "", publisher = "", disc = 0;
+  const datedPublisher = /\((?:19|20)[\dx]{2}(?:-\d{2}){0,2}\)\(([^()]+)\)/i.exec(title)?.[1];
+
+  for (let match; (match = suffix.exec(title)); title = title.slice(0, match.index).trim()) {
+    const tag = canonical(match[1] ?? match[2]);
+    const parts = tag.split(/\s*,\s*/).map(value => regions.get(value) ?? regionAliases.get(value));
+    const disk = /^(?:disk|disc|side)\s+([a-z]|\d{1,2})(?: of \d{1,2})?$/i.exec(tag);
+    if (match[1] && parts.every(Boolean) && !(parts.length > 1 && languages.test(tag))) {
+      parts.forEach(region => location.add(region));
+    } else if (disk) {
+      disc = disk[1] === "a" ? 1 : Number(disk[1]) || 2;
+    } else if (/^(?:rev(?:ision)?\s+[a-z\d.]+|v\d+(?:\.[\da-z]+)*)$/i.test(tag)) {
+      revision = tag;
+    } else if (/^(?:19|20)[\dx]{2}(?:-\d{2}){0,2}$/i.test(tag)) {
+      year = tag.slice(0, 4);
+    } else if (datedPublisher && tag === canonical(datedPublisher)) {
+      publisher = fold(tag);
+    } else if (tag && tag !== "!" && !(match[1] && languages.test(tag))) {
+      variants.push(tag);
+    }
+  }
+  // No-Intro puts an article at the end of some titles.
+  title = title.replace(/^(.+), (the|a|an)$/i, "$2 $1");
+  return { key: fold(title), full: fold(stem), location, revision, year, publisher, disc, variants: variants.join("\0") };
+}
+
+function regionScore(game, art) {
+  if (game.size) {
+    if (!art.size) return 10;
+    if ([...game].some(region => art.has(region))) return 35 + Number(game.size === art.size);
+    if (art.has("world")) return 20;
+    return -1;
+  }
+  if (!art.size) return 30;
+  const prefer = regionPriority.findIndex(region => art.has(region));
+  return prefer < 0 ? 0 : 25 - prefer;
+}
+
+function score(game, art, item) {
+  if (game.format && /^\.(?:wsc?|ng[pc])$/.test(game.format) && item.format && game.format !== item.format)
+    return -1;
+  if (game.format === ".bs" && item.satellaview === false) return -1;
+  if (/^\.(?:sfc|swc|fig)$/.test(game.format) && item.satellaview === true && !/^bs\b/.test(game.key))
+    return -1;
+  if (item.alias && game.full === fold(item.alias)) return 150;
+  if (game.variants !== art.variants ||
+      (game.year && art.year && game.year !== art.year) ||
+      (game.publisher && art.publisher && game.publisher !== art.publisher)) return -1;
+  if (game.full === art.full) return 100 + Number(game.disc === 1);
+  const region = regionScore(game.location, art.location);
+  if (region < 0 || (game.disc && art.disc && game.disc !== art.disc)) return -1;
+  return region + 4 * Number(game.revision === art.revision) +
+    4 * Number(Boolean(game.year && game.year === art.year)) +
+    4 * Number(Boolean(game.publisher && game.publisher === art.publisher)) +
+    Number(game.disc === art.disc) + Number(game.disc === 1);
+}
+
+export function prepareMatches(entries) {
+  const index = new Map();
+  for (const item of entries) {
+    if (!kinds.includes(item.kind) || typeof item.name !== "string") continue;
+    const art = describe(item.name);
+    const keys = new Set([art.key, item.alias && fold(item.alias)]);
+    for (const key of keys) {
+      if (!key) continue;
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push({ art, item });
+    }
+  }
+  return filenames => {
+    const best = new Map();
+    for (const filename of filenames) {
+      if (typeof filename !== "string") continue;
+      const leaf = filename.split(/[\\/]/).at(-1);
+      const stem = leaf.replace(/\.dsk\.gz$|\.[^.]+$/i, "");
+      const game = { ...describe(stem), format: leaf.slice(stem.length).toLowerCase() };
+      for (const { art, item } of index.get(game.key) ?? []) {
+        const value = score(game, art, item);
+        if (value < 0) continue;
+        const existing = best.get(item.kind);
+        if (!existing || value > existing.value) {
+          best.set(item.kind, { value, item, ambiguous: false });
+        } else if (value === existing.value && item.id !== existing.item.id) {
+          existing.ambiguous = true;
+        }
+      }
+    }
+    const result = {};
+    for (const [kind, { item, ambiguous }] of best) {
+      if (!ambiguous) result[kind] = item;
+    }
+    return result;
+  };
+}
+
+export function matchArtwork(entries, filenames) {
+  return prepareMatches(entries)(filenames);
+}

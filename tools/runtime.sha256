@@ -1,0 +1,23 @@
+# SHA-256 and public upstream URL. See README.md for setup.
+a617fab6d251b3302b1cb2c1c94f52d1c584f6fcb2fc218ec1a475bc08053a61  https://raw.githubusercontent.com/EmulatorJS/EmulatorJS/0bd9707a4b0a4b894133a3b7e71b384e3c5052d2/LICENSE
+6386797afc2ea5fc47ebe1a6efd374b8f039150e5ef0d4ab43f009b399863456  https://cdn.emulatorjs.org/nightly/data/emulator.min.js
+63b0be997fb3c94b5522fba91e87fbd4643a3cc84e240db4677a5fb0bf8f62d3  https://cdn.emulatorjs.org/nightly/data/emulator.css
+187d64087f5f57b25749ce6618436c38783643023dec1b2eb620be892715f92f  https://cdn.emulatorjs.org/nightly/data/cores/puae-legacy-wasm.data
+17bba208071671dadfdbb52ac64a32aabb4f9a01280c2a34ad78705b53fd3507  https://cdn.emulatorjs.org/nightly/data/cores/beetle_vb-legacy-wasm.data
+21fe9c0181dcf967807f6872a3097c18b3ddeff9b04c5256d01e3003772544c3  https://cdn.emulatorjs.org/nightly/data/cores/fceumm-legacy-wasm.data
+1a823ce80f909c7a1c5ceba88c0d28005cf3a77ca441774a61598780d264be8b  https://cdn.emulatorjs.org/nightly/data/cores/fuse-legacy-wasm.data
+efa0e6ea14d23c2c2e6a1f3877741b2adfb9b72587c6657aba44606f0d0aaea1  https://cdn.emulatorjs.org/nightly/data/cores/gambatte-legacy-wasm.data
+68f179309d9fc7dce62595aaf41ed7e6afd4bf5b279550968dfa45cb9ff89e6a  https://cdn.emulatorjs.org/nightly/data/cores/genesis_plus_gx-legacy-wasm.data
+018ea4be93c04a70cfbd5bb62d623c350d217cea401dad3f7281da5fffd68ffa  https://cdn.emulatorjs.org/nightly/data/cores/mednafen_ngp-legacy-wasm.data
+c2e76cdb80ffaf87aaa8727078b291216605b3509f606869bc69e5f28c57fad3  https://cdn.emulatorjs.org/nightly/data/cores/mednafen_pce-legacy-wasm.data
+9de46a3c62b1c9e0ac53fa10b10833d09d2407c15c90c344849aee567caab7f8  https://cdn.emulatorjs.org/nightly/data/cores/mednafen_wswan-legacy-wasm.data
+35ea7e7021d5abd41a56ba54677acf23446a5ff44c23e6e640c7113468b0b3aa  https://cdn.emulatorjs.org/nightly/data/cores/mgba-legacy-wasm.data
+e035b0c8570755dc1605a0495a65010b6ec4f7fc2364e3c5d7a2d8c870d1e5ea  https://cdn.emulatorjs.org/nightly/data/cores/mupen64plus_next-legacy-wasm.data
+996f25bfb715e9b8f2e2db0d19aed09304b582656ed75e23e3ab6ca97de24d5e  https://cdn.emulatorjs.org/nightly/data/cores/picodrive-legacy-wasm.data
+857f5dd8d873587fede00a1a51b3ef5ca4a76012cf90b656e6e51cd70eceeea8  https://cdn.emulatorjs.org/nightly/data/cores/prboom-legacy-wasm.data
+42d7069c4f543a145729c8d3c78f57819598eef08c341152e38eeb9c83c34d8a  https://cdn.emulatorjs.org/nightly/data/cores/prosystem-legacy-wasm.data
+f9a6788c09af782f44f9302355b416e61feb7675a237c37302c9b5e1a7827f22  https://cdn.emulatorjs.org/nightly/data/cores/snes9x-legacy-wasm.data
+eded4eb3f37e2badd1953504b87fa3feff0cf43bdfcbc2163220d6634a0b2caa  https://cdn.emulatorjs.org/nightly/data/cores/stella2014-legacy-wasm.data
+ebbfa3b96e7d4c5f8e0c5cd0ac7a4296461d97709c026a3545dd43a828822df8  https://cdn.emulatorjs.org/nightly/data/cores/vice_x64sc-legacy-wasm.data
+b4dd3642932193cc42bca0ee98bf30004888ca4850d69e85023b8baacfba1d1d  https://raw.githubusercontent.com/libretro/libretro-prboom/ab781e69a8bdb1e8b086df960b09a786f69850f1/prboom.wad
+7fbbd9de86a9d58da28a5fee6b22c6d5c5697c7b9c7f1bd2d9e4cc1fdfbe1cf7  https://cdn.rvmplayer.org/rvmplayer.cpc6128.0.1.1.min.js

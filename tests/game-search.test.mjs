@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { gamePage, normalizeSearch } from "../game-search.mjs";
+import { libraryApi } from "../library.mjs";
+
+const amiga = [
+  "Star Quest (Disk 1 of 2).adf",
+  "Star Quest (Disk 2 of 2).adf",
+  "Star Quest (Disk 1 of 2) [a].adf",
+  "Star Quest (Disk 2 of 2) [a].adf",
+  "Star Quest (Disk 1 of 3).adf",
+  "Star Quest (AGA).hdf",
+];
+const cpc = ["Star Quest (1986)(Ocean).dsk", "Star Quest (1986)(Ocean).cdt"];
+const nes = [
+  "Star Quest (World).nes",
+  "Star Quest (Japan).nes",
+  "Star Quest 2 (USA).nes",
+  "Star Quest 10 (USA).nes",
+  "Star Quest (The Lost City).nes",
+  "Café, The (USA).nes",
+];
+
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "replay-game-search-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const indexes = new Map();
+  for (const [system, files] of Object.entries({ amiga, cpc, nes, snes: [] })) {
+    const key = "REPLAY_" + system.toUpperCase();
+    const names = [key + "_DIR", key + "_INDEX"];
+    const previous = names.map(name => process.env[name]);
+    const root = join(dir, system);
+    const index = root + ".json";
+    process.env[names[0]] = root;
+    process.env[names[1]] = index;
+    t.after(() => names.forEach((name, i) => {
+      if (previous[i] === undefined) delete process.env[name];
+      else process.env[name] = previous[i];
+    }));
+    indexes.set(system, async paths => {
+      const replacement = index + ".tmp";
+      await writeFile(replacement, JSON.stringify({ root, system, paths }));
+      await rename(replacement, index);
+    });
+    await indexes.get(system)(files);
+  }
+  const api = libraryApi();
+  const server = createServer(api);
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const request = (params = {}, endpoint = "/api/games") =>
+    fetch("http://127.0.0.1:" + server.address().port + endpoint + "?" + new URLSearchParams(params));
+  return {
+    request,
+    get: async params => {
+      const response = await request(params);
+      assert.equal(response.status, 200);
+      return response.json();
+    },
+    reload: (system, files) => indexes.get(system)(files),
+  };
+}
+
+test("global game search groups releases by system and preserves sequels and media distinctions", async t => {
+  const { get, request, reload } = await fixture(t);
+  const games = await get();
+  assert.deepEqual(games.unavailable, ["snes"]);
+  assert.equal(games.systems, 3);
+  assert.equal(games.files, 14);
+  assert.equal(games.disks, 10);
+  assert.equal(games.games, 9);
+  assert.equal(games.total, games.games);
+  assert.equal(games.items.filter(item => item.versionCount === 2).length, 2);
+  assert.ok(games.items.some(item => item.name === "Star Quest (World).nes"));
+  assert.ok(games.items.some(item => item.name === "Star Quest (Disk 1 of 3).adf"));
+  assert.ok(games.items.some(item => item.name === "Star Quest (AGA).hdf"));
+  assert.ok(games.items.some(item => item.name === "Star Quest (The Lost City).nes"));
+  assert.ok(games.items.findIndex(item => item.name === "Star Quest 2 (USA).nes") <
+    games.items.findIndex(item => item.name === "Star Quest 10 (USA).nes"));
+  const first = await get({ limit: 3 });
+  const next = await get({ limit: 3, offset: 3 });
+  assert.deepEqual([...first.items, ...next.items], games.items.slice(0, 6));
+
+  assert.equal((await get({ system: "amiga", filter: "disks" })).total, 4);
+  assert.equal((await get({ system: "amiga", filter: "all" })).total, 6);
+  assert.equal((await get({ filter: "all" })).total, 14);
+  assert.equal((await request({ system: "snes" })).status, 503);
+  assert.equal((await request({ system: "unknown" })).status, 400);
+  assert.equal((await request({ ids: "bogus" })).status, 400);
+  assert.equal((await request({ limit: 101 })).status, 400);
+  assert.equal((await (await request({}, "/api/amiga")).json()).total, 6);
+
+  await reload("nes", ["Replacement.nes"]);
+  assert.deepEqual((await get({ system: "nes" })).items.map(item => item.name), ["Replacement.nes"]);
+  await reload("snes", ["Recovered.sfc"]);
+  assert.deepEqual((await get()).unavailable, []);
+});
+
+test("ranked search handles adjacent transpositions, accents, short queries, exact IDs and version pages", async t => {
+  const { get } = await fixture(t);
+  const typo = await get({ q: "satr qeust", system: "nes" });
+  assert.equal(typo.total, 4);
+  assert.equal(typo.items[0].name, "Star Quest (World).nes");
+  assert.equal((await get({ q: "str", system: "nes" })).total, 0);
+  assert.equal((await get({ q: "the cafe", system: "nes" })).total, 1);
+  assert.equal((await get({ q: "cdt" })).total, 0);
+  const file = (await get({ q: "cdt", filter: "all" })).items[0];
+  assert.equal(file.playable, false);
+  const release = (await get({ q: "star quest", system: "nes" })).items[0];
+  const versions = await get({ q: "ignored search", versions: release.id, limit: 1 });
+  assert.equal(versions.total, 2);
+  assert.equal(versions.items[0].id, release.id);
+  const alternate = (await get({ versions: release.id, offset: 1 })).items[0];
+  assert.match(alternate.name, /Japan/);
+  const ids = [alternate.id, "a".repeat(32), file.id, release.id].join(",");
+  const saved = await get({ ids, order: "recent" });
+  assert.deepEqual(saved.items.map(item => item.id), [alternate.id, file.id, release.id]);
+  assert.deepEqual(saved.unavailable, ["snes"]);
+  assert.deepEqual((await get({ ids, q: "Japan" })).items.map(item => item.id), [alternate.id]);
+});
+
+test("the library chooses a current art-bearing playable representative without caching artwork", () => {
+  const entries = new Map();
+  for (const [id, suffix, playable] of [["1", "World", true], ["2", "Japan", true], ["3", "USA", false]]) {
+    const name = "Star Quest (" + suffix + ").rom";
+    entries.set(id, { item: { id, name, playable, format: "rom" }, search: normalizeSearch(name) });
+  }
+  const library = { entries, info: { files: 3, disks: 2 } };
+  const browse = () => gamePage({ q: "", filter: "games", offset: 0, limit: 5 }, [["nes", library]], []);
+  assert.equal(browse().items[0].id, "1");
+  entries.get("3").item.art = { cover: "unsupported" };
+  entries.get("2").item.art = { screen: "screen" };
+  assert.equal(browse().items[0].id, "2");
+  assert.equal(browse().items[0].art.screen, "screen");
+  assert.equal(browse().items[0].versionCount, 2);
+  delete entries.get("2").item.art;
+  assert.equal(browse().items[0].id, "1");
+});
+
+
+test("fuzzy titles outrank compilations and common release labels form one game", () => {
+  const names = [
+    "Ace 2 & Batman The Movie (cracked by Team).dsk",
+    "Batman (UK) (1986) [Original].dsk",
+    "Batman (F) (G) (Spain Release) (128K) (CPM).dsk",
+    "Batman (UK retail version) (Trainer) (alt 1).dsk",
+    "Batman (Hacked) (CNGSOFT).dsk",
+    "Batman (Demo).dsk",
+    "Batman (Disk 2).dsk",
+  ];
+  const entries = new Map(names.map((name, i) => {
+    const id = String(i);
+    return [id, { item: { id, name, format: "dsk", playable: true }, search: normalizeSearch(name) }];
+  }));
+  const result = gamePage({ q: "batamn", filter: "games", offset: 0, limit: 10 },
+    [["cpc", { entries, info: { files: entries.size } }]], []);
+  assert.equal(result.total, 4);
+  assert.equal(result.items[0].name, names[2]);
+  assert.equal(result.items[0].versionCount, 4);
+  assert.equal(result.items.at(-1).name, names[0]);
+});
+
+test("a plain CPC disk wins over a tagged original and prefix hits span machines before pagination", () => {
+  const source = (system, names) => [system, {
+    info: { files: names.length },
+    entries: new Map(names.map((name, i) => {
+      const id = system + i;
+      const item = { id, name, format: name.split(".").at(-1), playable: true };
+      if (i === 0) item.art = { cover: "hash" };
+      return [id, { item, search: normalizeSearch(name) }];
+    })),
+  }];
+  const libs = [
+    source("cpc", ["Example (UK) (1986) [Original].dsk", "Example (UK) (1986).dsk",
+      "Example 1.dsk", "Example 2.dsk", "Example 3.dsk"]),
+    source("n64", ["Example Returns.z64"]),
+  ];
+  const page = offset => gamePage({ q: "example", filter: "games", offset, limit: 3 }, libs, []);
+  assert.equal(page(0).items[0].name, "Example (UK) (1986).dsk");
+  assert.deepEqual(page(0).items.map(item => item.system), ["cpc", "cpc", "n64"]);
+  assert.deepEqual(page(3).items.map(item => item.name), ["Example 2.dsk", "Example 3.dsk"]);
+});

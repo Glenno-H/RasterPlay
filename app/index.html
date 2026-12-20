@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>RasterPlay · Amstrad CPC</title>
+    <link rel="icon" type="image/svg+xml" href="/brand/favicon-on-dark.svg" />
+    <link href="/style.css" rel="stylesheet" />
+    <link href="/browse.css" rel="stylesheet" />
+    <script type="module" src="/main.mjs"></script>
+    <script type="module" src="/library.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <a id="brand" href="/" aria-label="RasterPlay home">
+        <img id="brand-dark" src="/brand/wordmark-on-dark.svg" alt="RasterPlay" />
+        <img id="brand-light" src="/brand/wordmark-on-light.svg" alt="" aria-hidden="true" />
+      </a>
+      <nav id="views" aria-label="Library view" hidden>
+        <button data-view="shelf" aria-pressed="true">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M2 2h6v6H2zM12 2h6v6h-6zM2 12h6v6H2zM12 12h6v6h-6z" /></svg
+          >Shelf
+        </button>
+        <button data-view="list" aria-pressed="false">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M2 4h2m4 0h10M2 10h2m4 0h10M2 16h2m4 0h10" /></svg
+          >List
+        </button>
+        <button data-view="spotlight" aria-pressed="false">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="2" y="3" width="16" height="14" rx="2" />
+            <path d="m8 7 5 3-5 3Z" /></svg
+          >Spotlight
+        </button>
+      </nav>
+      <span id="machine">Amstrad CPC 6128</span>
+      <div id="system" role="group" aria-label="Connected libraries" hidden>
+        <button data-system="cpc" aria-pressed="true">
+          <span>Amstrad </span>CPC
+        </button>
+        <button data-system="amiga" aria-pressed="false">Amiga</button>
+      </div>
+      <!-- portable:settings-link:start -->
+      <a id="settings-link" href="/settings" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M10.25 2h3.5l.45 2.8 1.34.55 2.29-1.66 2.48 2.48-1.66 2.29.55 1.34 2.8.45v3.5l-2.8.45-.55 1.34 1.66 2.29-2.48 2.48-2.29-1.66-1.34.55-.45 2.8h-3.5l-.45-2.8-1.34-.55-2.29 1.66-2.48-2.48 1.66-2.29-.55-1.34-2.8-.45v-3.5l2.8-.45.55-1.34-1.66-2.29 2.48-2.48 2.29 1.66 1.34-.55Z" />
+          <circle cx="12" cy="12" r="3.25" />
+        </svg>
+      </a>
+      <!-- portable:settings-link:end -->
+    </header>
+    <main>
+      <section id="home">
+        <article id="feature" hidden>
+          <canvas aria-hidden="true"></canvas>
+          <div id="search-area" hidden>
+            <h1>What are we playing?</h1>
+            <label class="search-box">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15 15 6 6" />
+              </svg>
+              <input
+                id="search"
+                type="search"
+                maxlength="160"
+                aria-label="Search the CPC library"
+                placeholder="Search the CPC library…"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <kbd>/</kbd>
+            </label>
+            <p id="count">Loading the library…</p>
+          </div>
+        </article>
+        <section id="personal">
+          <div class="file">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M4 3h20l4 5v21H4zM10 3v9h12V3M9 29V18h14v11M18 6v3" />
+            </svg>
+            <div>
+              <h2>Play your own game</h2>
+              <p>Choose a game file for any supported system. It stays in your browser.</p>
+            </div>
+            <select id="local-system" aria-label="System for local game" hidden>
+              <option value="">Auto-detect</option>
+              <option value="cpc">Amstrad CPC</option>
+            </select>
+            <button id="open">Choose file</button
+            ><input id="disk" type="file" accept=".dsk" hidden />
+          </div>
+          <div id="details" hidden>
+            <h3 id="filename"></h3>
+            <form id="programs">
+              <label>Start with<select id="program"></select></label>
+              <label id="custom" hidden
+                >File on disk<input
+                  id="manual"
+                  maxlength="12"
+                  placeholder="DISC.BAS"
+                  autocomplete="off"
+                  spellcheck="false"
+              /></label>
+              <button class="primary" type="submit">Start disk</button>
+            </form>
+          </div>
+        </section>
+        <p id="error" hidden role="alert"></p>
+        <section id="library" hidden aria-label="CPC library">
+          <aside>
+            <div id="filters" role="group" aria-label="Browse library">
+              <button data-filter="disks" aria-pressed="true">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 3h14l4 4v14H3zM7 3v6h9V3M7 21v-8h10v8" /></svg
+                ><span id="primary-filter">Disks</span>
+              </button>
+              <button data-filter="all" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 4v16M8 4v16m5-15 7 14" /></svg
+                >All files
+              </button>
+              <button data-filter="favourites" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    id="heart"
+                    d="M12 21 3 12C-2 6 6 0 12 6c6-6 14 0 9 6z"
+                  /></svg
+                >Favourites
+              </button>
+              <button data-filter="recent" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 6v6l4 2" /></svg
+                >Recent
+              </button>
+            </div>
+            <div id="tools">
+              <span id="tools-label" class="overline" hidden>CPC player</span>
+            </div>
+          </aside>
+          <div id="browse">
+            <article id="spotlight" hidden aria-labelledby="spot-title">
+              <div id="spot-haze" aria-hidden="true"></div>
+              <div id="spot-copy">
+                <div class="overline" id="spot-kicker"></div>
+                <h1 id="spot-title" aria-live="polite"></h1>
+                <p id="spot-info"></p>
+                <div class="actions">
+                  <button class="play primary">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M5 3 21 12 5 21Z" fill="currentColor" />
+                    </svg>
+                    Play now
+                  </button>
+                  <span class="indexed">Indexed only</span>
+                  <button class="favourite">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <use href="#heart" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div id="spot-cover"></div>
+            </article>
+            <div class="result-heading">
+              <h2 id="heading" tabindex="-1">Disks</h2>
+              <span id="summary" role="status"></span>
+              <div id="spot-controls" hidden>
+                <span id="spot-position"></span>
+                <button id="spot-prev" aria-label="Previous game">‹</button>
+                <button id="spot-next" aria-label="Next game">›</button>
+              </div>
+              <button
+                id="top"
+                aria-label="Back to search"
+                title="Back to search"
+              >
+                ↑ Search
+              </button>
+            </div>
+            <p id="notice" role="status"></p>
+            <button id="retry" hidden>Try again</button>
+            <div id="results" aria-labelledby="heading"></div>
+          </div>
+          <template id="entry">
+            <li>
+              <div class="description">
+                <strong class="game-title"></strong><span class="name"></span>
+              </div>
+              <span class="format"></span>
+              <button class="play">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 3 21 12 5 21Z" />
+                </svg>
+                Play
+              </button>
+              <span class="indexed">Indexed only</span>
+              <button class="favourite">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <use href="#heart" />
+                </svg>
+              </button>
+            </li>
+          </template>
+        </section>
+      </section>
+      <section id="session" hidden>
+        <div class="bar">
+          <button id="exit">← Back</button>
+          <h2 id="title"></h2>
+          <button id="reset">Restart</button>
+        </div>
+        <div id="screen"><span id="status" role="status"></span></div>
+        <div id="instructions"></div>
+        <details id="compatibility" hidden>
+          <summary>Amiga compatibility</summary>
+          <p id="profile"></p>
+          <p>
+            Try your own A500 Kickstart 1.3 ROM (34.005). Selecting a valid file
+            restarts this game. It stays in this tab until you go Back.
+          </p>
+          <button id="choose-rom">Restart with Kickstart 1.3…</button>
+          <input type="file" id="rom" hidden />
+          <button id="aros" hidden>Restart with AROS</button>
+          <p id="rom-error" role="alert" hidden></p>
+        </details>
+      </section>
+      <footer>
+        <span id="edition">RasterPlay &nbsp; / &nbsp; CPC player</span
+        ><span id="engine">RVMPlayer 0.1.1</span>
+      </footer>
+    </main>
+  </body>
+</html>
