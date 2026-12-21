@@ -1265,3 +1265,7 @@ nav a:hover {
     grid-template-columns: 1fr;
   }
 }
+@media (max-width: 400px) {
+  header img { max-width: 33vw; }
+  header .right { flex-wrap: wrap; justify-content: end; }
+}

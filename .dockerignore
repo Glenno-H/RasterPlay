@@ -1,0 +1,17 @@
+**
+!*.mjs
+!LICENSE
+!THIRD_PARTY.md
+!app/
+!app/**
+!tools/
+!tools/install-runtime.py
+!tools/install-cores.py
+!tools/runtime.sha256
+!tools/extra.sha256
+!tools/update-release.mjs
+!vendor/
+!vendor/RVMPlayer-LICENSE.txt
+!demo/
+!demo/*.BAS
+!demo/make_disk.py

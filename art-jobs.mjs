@@ -13,7 +13,7 @@ const active = job => ["running", "paused"].includes(job?.state);
 const busy = () => problem(429, "Artwork requests are busy. Try again shortly.");
 
 async function body(req) {
-  const origin = (req.socket.encrypted ? "https://" : "http://") + req.headers.host;
+  const origin = process.env.REPLAY_PUBLIC_ORIGIN || (req.socket.encrypted ? "https://" : "http://") + req.headers.host;
   if (req.headers.origin !== origin || req.headers["x-rasterplay"] !== "1" ||
       !/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] ?? ""))
     throw problem(403, "Use the artwork controls on this server.");

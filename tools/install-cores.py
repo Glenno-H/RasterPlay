@@ -8,7 +8,6 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
-import shutil
 from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 
@@ -54,32 +53,44 @@ def unpack(archive, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--from-dir", type=Path, help="Read cached archives instead of downloading")
+    parser.add_argument("--vendor-dir", type=Path, help="Install into this directory's ejs/extra folder")
+    parser.add_argument("--core", action="append", help="Select a pinned core. Can be repeated.")
     args = parser.parse_args()
-    DEST.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=DEST) as staging:
+    pins = [line.split() for line in (HERE / "extra.sha256").read_text().splitlines()]
+    selected = set(args.core or [])
+    available = {name.split("-")[0] for _, name in pins if name.endswith(".data")}
+    if selected - available:
+        parser.error("Unknown pinned core: " + ", ".join(sorted(selected - available)))
+    dest = args.vendor_dir / "ejs/extra" if args.vendor_dir else DEST
+    dest.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".raster-cores-", dir=dest) as staging:
         temp = Path(staging)
-        for line in (HERE / "extra.sha256").read_text().splitlines():
-            digest, filename = line.split()
+        for digest, filename in pins:
+            core = "ppsspp" if filename == "ppsspp-assets.zip" else filename.split("-")[0]
+            if selected and core not in selected:
+                continue
             print("Verifying", filename, flush=True)
             if args.from_dir:
                 payload = (args.from_dir / filename).read_bytes()
             else:
                 request = Request(CDN + filename, headers={"User-Agent": "RasterPlay/1.0 (optional core installer)"})
                 with urlopen(request, timeout=90) as response:
-                    payload = response.read(32 * 1024 * 1024)
+                    payload = response.read(32 * 1024 * 1024 + 1)
+            if len(payload) > 32 * 1024 * 1024:
+                raise SystemExit(f"{filename} exceeds the download limit. No cores installed.")
             if hashlib.sha256(payload).hexdigest() != digest:
                 raise SystemExit(f"{filename} has changed. No cores installed. Check upstream or use --from-dir.")
             archive = temp / filename
             archive.write_bytes(payload)
             if filename.endswith(".data"):
-                unpack(archive, temp / filename.split("-")[0])
+                unpack(archive, temp / core)
                 archive.unlink()
-        for path in temp.iterdir():
-            if path.is_dir():
-                shutil.copytree(path, DEST / path.name, dirs_exist_ok=True)
-            else:
-                path.replace(DEST / path.name)
-    print("Installed the extra pack. Restart RasterPlay to pick it up.")
+        for path in sorted(temp.rglob("*")):
+            if path.is_file():
+                target = dest / path.relative_to(temp)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                path.replace(target)
+    print("Installed the selected optional cores. Restart RasterPlay to pick them up.")
 
 
 if __name__ == "__main__":

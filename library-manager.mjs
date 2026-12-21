@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { opendir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { opendir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { libraryAccess, problem } from "./library-access.mjs";
 import { formatOf, systems } from "./formats.mjs";
@@ -11,9 +11,25 @@ const day = 86400000;
 const overlaps = (a, b) => a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
 const invalid = message => problem(400, message);
 const method = new Set(["login", "pair", "logout", "save", "rescan", "remove", "preview", "apply", "undo"]);
+export const layoutSchema = "rasterplay-library-layout";
+
+function portableLayout(records) {
+  const libraries = [...records].filter(item => !item.external && item.root === "games")
+    .map(({ system, root, folder, autoScan }) => ({ system, root, folder, autoScan: autoScan === true }))
+    .sort((a, b) => a.system.localeCompare(b.system));
+  return { schema: layoutSchema, version: 1, libraries };
+}
+
+async function writeState(path, data) {
+  const temp = path + "." + randomUUID();
+  try {
+    await writeFile(temp, JSON.stringify(data), { flag: "wx", mode: 0o600 });
+    await rename(temp, path);
+  } finally { await unlink(temp).catch(() => {}); }
+}
 
 async function body(req) {
-  const origin = (req.socket.encrypted ? "https://" : "http://") + req.headers.host;
+  const origin = process.env.REPLAY_PUBLIC_ORIGIN || (req.socket.encrypted ? "https://" : "http://") + req.headers.host;
   if (req.headers.origin !== origin || !/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] ?? ""))
     throw problem(403, "Use the manager on this server.");
   let size = 0;
@@ -90,6 +106,7 @@ export function libraryManager(configs, read, refresh, art) {
   const pairing = !process.env.REPLAY_LIBRARY_TOKEN;
   const external = new Map(configs);
   const registry = join(state, "libraries.json");
+  const backupPath = join(state, "library-layout-backups.json");
   let entries = new Map();
   const inactive = new Map();
   const pathFor = (root, folder, allowTop = false) => {
@@ -130,15 +147,29 @@ export function libraryManager(configs, read, refresh, art) {
   }
   for (const [system, record] of entries) activate(system, record);
 
+  const layout = () => portableLayout([...inactive.values(), ...entries.values()]);
+  async function readBackups() {
+    try { return JSON.parse(await readFile(backupPath, "utf8")); }
+    catch (error) {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    }
+  }
+
   async function commit(changes) {
     const next = new Map(entries);
     for (const [system, entry] of changes) entry ? next.set(system, entry) : next.delete(system);
-    const temp = registry + "." + randomUUID();
-    try {
-      const records = [...inactive.values()].filter(item => !changes.has(item.system));
-      await writeFile(temp, JSON.stringify([...records, ...next.values()]), { flag: "wx", mode: 0o600 });
-      await rename(temp, registry);
-    } finally { await unlink(temp).catch(() => {}); }
+    const records = [...inactive.values()].filter(item => !changes.has(item.system)).concat([...next.values()]);
+    const previousLayout = layout();
+    const previousJSON = JSON.stringify(previousLayout);
+    if (previousLayout.libraries.length && previousJSON !== JSON.stringify(portableLayout(records))) {
+      const backups = await readBackups();
+      if (previousJSON !== JSON.stringify(backups[0]?.layout)) {
+        backups.unshift({ id: randomUUID(), createdAt: new Date().toISOString(), layout: previousLayout });
+        await writeState(backupPath, backups.slice(0, 5));
+      }
+    }
+    await writeState(registry, records);
     const previous = entries;
     entries = next;
     for (const [system, record] of changes) {
@@ -289,5 +320,12 @@ export function libraryManager(configs, read, refresh, art) {
       return json({ error: error.statusCode ? error.message : "Unable to access the folder or save library changes." });
     }
   }
-  return { handle };
+  return {
+    handle, state, authorize: authenticate, status, layout, readBackups,
+    save: (requests, { replace = true } = {}) => exclusive(() => {
+      if (!replace && requests.some(entry => configs.has(entry.system) || inactive.has(entry.system)))
+        throw problem(409, "A selected system already has a library.");
+      return save(requests);
+    }),
+  };
 }

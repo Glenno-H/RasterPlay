@@ -1,4 +1,4 @@
-import { RasterPlayer } from "./ejs.mjs";
+import { RasterPlayer, exposePlayerTools, firmwareSignature } from "./ejs.mjs";
 import { emulatorSystems } from "./systems.mjs";
 import { firmwareFor } from "./firmware.mjs";
 import { arcadeStem } from "./arcade.mjs";
@@ -86,6 +86,7 @@ window.startGame = async (systemId, rom, item, profile = {}) => {
       format: item.format,
       stem,
       extras,
+      resumeFirmware: await firmwareSignature(extras),
       gameUrl: stem + "." + item.format,
       gameName,
       system: info.core,
@@ -100,10 +101,12 @@ window.startGame = async (systemId, rom, item, profile = {}) => {
       disableDatabases: true,
       disableCue: true,
       shaders: {},
+      buttonOpts: { cheat: { visible: false } },
       defaultOptions: info.options || {},
     });
     window.emulator = player;
     player.on("start", () => {
+      exposePlayerTools(player);
       parent.playerStatus(window, "");
       window.focus();
     });

@@ -1,4 +1,4 @@
-import { RasterPlayer } from "./ejs.mjs";
+import { RasterPlayer, exposePlayerTools, firmwareSignature } from "./ejs.mjs";
 import { amigaGameName } from "./preferences.mjs";
 // Each game has its own frame. Use the open AROS firmware in PUAE.
 function fail() {
@@ -43,7 +43,7 @@ class Amiga extends RasterPlayer {
   }
 }
 
-window.startDisk = (blob, item, profile = {}) => {
+window.startDisk = async (blob, item, profile = {}) => {
   const images = Array.isArray(blob) ? blob : [blob];
   const stem = item.id + (/\b(AGA|A1200)\b/i.test(item.name) ? "(AGA)" : "");
   const model = profile.puaeModel ?? profile.model ?? "auto";
@@ -58,6 +58,7 @@ window.startDisk = (blob, item, profile = {}) => {
     format: item.format,
     kickstart: profile.rom,
     kickstartFilename,
+    resumeFirmware: await firmwareSignature(profile.rom ? [[kickstartFilename || "kick34005.A500", profile.rom]] : []),
     gameName,
     system: "puae",
     dataPath: "/amiga/",
@@ -71,6 +72,7 @@ window.startDisk = (blob, item, profile = {}) => {
     disableDatabases: true,
     disableCue: true,
     shaders: {},
+    buttonOpts: { cheat: { visible: false } },
     defaultOptions: {
       puae_kickstart: kickstartFilename
         ? kickstartFilename
@@ -101,6 +103,14 @@ window.startDisk = (blob, item, profile = {}) => {
       };
       parent.diskControls(window, images.length);
     }
+    exposePlayerTools(player, window.insertDisk ? {
+      getDisk: () => player.gameManager.getCurrentDisk(),
+      setDisk: (disk) => {
+        if (!Number.isInteger(disk) || disk < 0 || disk >= images.length)
+          throw Error("The checkpoint refers to a disk outside this set.");
+        parent.diskChanged?.(window, window.insertDisk(disk));
+      },
+    } : {});
     parent.playerStatus(window, "");
     window.focus();
   });

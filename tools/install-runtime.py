@@ -85,10 +85,12 @@ def unpack_core(archive, output):
     raw.unlink()
 
 
-def install(root, cache):
+def install(root, cache, vendor=None):
+    vendor = vendor or root / "vendor"
+    vendor.mkdir(parents=True, exist_ok=True)
     # Stage and verify the complete runtime before publishing files. Keep the
     # staging directory on the same filesystem so each replacement is atomic.
-    with TemporaryDirectory(prefix=".raster-runtime-", dir=root) as temporary:
+    with TemporaryDirectory(prefix=".raster-runtime-", dir=vendor) as temporary:
         staging = Path(temporary)
         output = staging / "vendor"
         downloads = staging / "downloads"
@@ -110,7 +112,7 @@ def install(root, cache):
         shutil.copyfile(ROOT / "vendor" / NOTICE, output / NOTICE)
         for path in sorted(output.rglob("*")):
             if path.is_file():
-                target = root / "vendor" / path.relative_to(output)
+                target = vendor / path.relative_to(output)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 path.replace(target)
 
@@ -118,11 +120,12 @@ def install(root, cache):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="Install in this directory")
+    parser.add_argument("--vendor-dir", type=Path, help="Install assets directly into this directory")
     parser.add_argument("--from-dir", type=Path, help="Read cached downloads by URL filename")
     args = parser.parse_args()
     args.root.mkdir(parents=True, exist_ok=True)
     try:
-        install(args.root, args.from_dir)
+        install(args.root, args.from_dir, args.vendor_dir)
     except (OSError, ValueError, py7zr.Bad7zFile) as error:
         parser.exit(1, f"Runtime installation failed: {error}\n")
     print("Installed the base runtime. Restart RasterPlay to pick it up.")

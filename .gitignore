@@ -1,4 +1,6 @@
 # Players and build products
+/runtime/
+/rasterplay-data-backup*.tar.gz
 /vendor/*
 !/vendor/RVMPlayer-LICENSE.txt
 /Replay-CPC.html

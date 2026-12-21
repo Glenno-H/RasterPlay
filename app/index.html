@@ -11,6 +11,13 @@
     <link href="/manage.css" rel="stylesheet" />
     <script type="module" src="/main.mjs"></script>
     <script type="module" src="/library.mjs"></script>
+    <!-- served:start -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script type="module" src="/pwa.mjs"></script>
+    <link href="/club.css" rel="stylesheet" />
+    <link href="/discover.css" rel="stylesheet" />
+    <link href="/player-plus.css" rel="stylesheet" />
+    <!-- served:end -->
   </head>
   <body>
     <header>
@@ -109,6 +116,13 @@
             </form>
           </div>
         </section>
+        <!-- served:start -->
+        <div class="club-launch" id="quick-links">
+          <a href="/setup" id="setup-link">Setup</a>
+          <button id="save-vault">Save vault</button>
+          <button id="join-room" hidden>Join room</button>
+        </div>
+        <!-- served:end -->
         <p id="error" hidden role="alert"></p>
         <section id="library" hidden aria-label="CPC library">
           <aside>

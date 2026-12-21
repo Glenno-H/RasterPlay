@@ -8,6 +8,10 @@
     <link rel="stylesheet" href="/settings.css" />
     <link rel="stylesheet" href="/manage.css" />
     <script type="module" src="/settings.mjs"></script>
+    <!-- served:start -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script type="module" src="/pwa.mjs"></script>
+    <!-- served:end -->
   </head>
   <body>
     <div class="wrap">
@@ -22,7 +26,7 @@
           ><span class="sep">/</span><span class="crumb">Settings</span>
         </div>
         <div class="right">
-          <a class="back" href="/">← Library</a
+          <a class="back" href="/">← Library</a><a class="back" href="/setup">Setup</a
           ><a href="#users" class="id" aria-label="Switch player"
             ><span class="avatar"></span><span class="username"></span
           ></a>

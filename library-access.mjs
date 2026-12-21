@@ -29,7 +29,7 @@ export function libraryAccess(state, token) {
   const name = "rp_library";
   const cookie = (res, value, seconds) => res.setHeader("Set-Cookie",
     name + "=" + value + "; Path=/api/manage; HttpOnly; SameSite=Strict; Max-Age=" + seconds +
-    (res.req.socket.encrypted ? "; Secure" : ""));
+    (res.req.socket.encrypted || process.env.REPLAY_PUBLIC_ORIGIN?.startsWith("https://") ? "; Secure" : ""));
   async function session(res, value) {
     const data = { until: Date.now() + lifetime * 1000, paired: !key };
     await writeFile(join(state, "session-" + sessionId(value)), JSON.stringify(data), { flag: "wx", mode: 0o600 });

@@ -1,3 +1,8 @@
+import "./media.mjs";
+import { setupDiscover } from "./discover.mjs";
+import { listCheckpoints } from "./player-plus-store.mjs";
+import { node, button, request as requestJSON } from "./extras.mjs";
+import { showHealth } from "./health.mjs";
 import { cancelLoad, installed, loadOriginWithin, openDisk } from "./main.mjs";
 import { setupVersions, decorateRow, decorateSpotlight } from "./versions.mjs";
 import { remember, favouritesFor, saveFavourites, savedGames } from "./saved-games.mjs";
@@ -111,7 +116,7 @@ async function fetchDisk(system, key, signal) {
   }
 }
 
-function bindPlay(play, item, origin = play) {
+function bindPlay(play, item, origin = play, options) {
   const system = item.system;
   if (!prefs.groupDisks && item.set) {
     item = { ...item };
@@ -131,6 +136,7 @@ function bindPlay(play, item, origin = play) {
       },
       system,
       item,
+      options,
     );
 }
 
@@ -195,6 +201,13 @@ function row(item, index) {
     } else li.prepend(image);
   }
   decorateRow(li, item, systemName(item.system, true));
+  if (discovery && view !== "spotlight") {
+    const title = li.querySelector(".game-title");
+    const action = button(title.textContent, () => discovery.details(item), "game-title");
+    action.title = "Game details";
+    action.setAttribute("aria-label", "Details for " + item.name);
+    title.replaceWith(action);
+  }
   if (collections && view !== "spotlight")
     li.querySelector(".platform-title").append(collections.addButton(item));
   return li;
@@ -246,6 +259,9 @@ function selectGame(item, index) {
   else play.onclick = null;
   bindHeart(id("spotlight").querySelector(".favourite"), item);
   decorateSpotlight(item, systemName(system, true));
+  const spot = id("spotlight").querySelector(".actions");
+  spot.querySelector(".club-about")?.remove();
+  if (discovery) spot.append(button("Details", () => discovery.details(item), "club-about"));
   const actions = id("spotlight").querySelector(".actions");
   actions.querySelector(".add-to-collection")?.remove();
   if (collections) actions.append(collections.addButton(item));
@@ -653,6 +669,7 @@ function switchSystem(value) {
 
 document.addEventListener("replaylaunch", (event) => {
   const played = event.detail.item;
+  if (prefs.history && played) discovery?.started({...played, system:event.detail.system});
   if (prefs.history && played && !played.local && connected.includes(event.detail.system))
     remember(event.detail.system, played.id);
   const active = document.activeElement.closest("li");
@@ -666,6 +683,7 @@ document.addEventListener("replaylaunch", (event) => {
   id("machine").hidden = false;
 });
 document.addEventListener("replayback", () => {
+  discovery?.ended();
   if (id("library").hidden) return describe();
   describe(system);
   id("system").hidden = !multiple;
@@ -741,6 +759,50 @@ const catalogue = createCatalogue({
   },
 });
 
+let discovery;
+function playFromShelf(item, options) {
+  const trigger = node("button");
+  bindPlay(trigger, item, id("heading"), options);
+  trigger.click();
+}
+function launchClub(item) {
+  return import("./club.mjs").then(m => m.openClub({item, collections, systemName,
+    play:playFromShelf, openDisk, fetchDisk, details:discovery.details}));
+}
+async function checkpoints() {
+  const shelf = id("continue-playing");
+  const records = await listCheckpoints().catch(() => []);
+  shelf.replaceChildren();
+  for (const record of records.filter(row => !row.local && connected.includes(row.system)).slice(0,6)) {
+    const entry = button("Continue " + record.title, async () => {
+      const page = await requestJSON("/api/" + record.system + "?ids=" + record.id);
+      if (!page.items?.length) throw Error("This game is no longer in the library.");
+      playFromShelf({...page.items[0], system:record.system}, {resume:record.variant});
+    });
+    const screen = new Image();
+    screen.src = record.screenshot;
+    screen.alt = "";
+    entry.prepend(screen);
+    shelf.append(entry);
+  }
+  shelf.hidden = !shelf.childElementCount;
+}
+function setupHub() {
+  discovery = setupDiscover({play:bindPlay, systemName, photo, club:launchClub, showArtwork:()=>prefs.artwork !== false});
+  const links = id("quick-links");
+  id("setup-link").remove();
+  links.prepend(button("Discover", discovery.open, "club-feature"),
+    button("Arcade", async () => {
+      const { openArcade } = await import("./cabinet.mjs");
+      await openArcade({ play:playFromShelf, systemName, photo, query, search, scope: () => system });
+    }), button("Household", () => launchClub()), button("Library health", () => showHealth(systemName)));
+  id("library-collections").append(links);
+  const shelf = node("div");
+  shelf.id = "continue-playing";
+  id("library-collections").after(shelf);
+  document.addEventListener("replaycheckpoint", checkpoints);
+  checkpoints();
+}
 async function init() {
   let enabled, unavailable = false;
   try {
@@ -769,7 +831,10 @@ async function init() {
   if (!enabled.length) return;
   connected = enabled;
   for (const machine of connected) favourites.set(machine, favouritesFor(machine));
-  if (!legacyCpc) collections = setupCollections({ browse, updateHeading });
+  if (!legacyCpc) {
+    collections = setupCollections({ browse, updateHeading });
+    setupHub();
+  }
   setupVersions({
     play: bindPlay, heart: bindHeart, photo, label: systemName, groupDisks: prefs.groupDisks,
     collectionButton: collections?.addButton,
@@ -799,3 +864,16 @@ window.addEventListener("pageshow", (event) => {
 });
 describe();
 init();
+requestJSON("/api/setup/status").then(status => {
+  if (status.needsSetup) id("setup-link")?.classList.add("primary");
+  const demo = new Map([["1",["replay","Star Catch"]], ["signal",["signal","Signal Shift"]], ["moth",["moth","Moon Moth"]]])
+    .get(new URLSearchParams(location.search).get("demo"));
+  if (status.demo && demo)
+    openDisk(demo[1] + ".dsk", id("open"), async () => {
+      const response = await fetch("/demo/" + demo[0] + ".dsk");
+      if (!response.ok) throw Error("The demo is unavailable.");
+      return response.blob();
+    }, "cpc", {local:true, name:demo[1] + ".dsk", format:"dsk"});
+}).catch(() => {});
+if (window.RTCPeerConnection && window.isSecureContext)
+  import("./room.mjs").then(m => m.enableRooms()).catch(() => {});

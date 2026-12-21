@@ -67,6 +67,30 @@ async function fixture(t, { pairing = false, external = false } = {}) {
 
 const snes = { system: "snes", root: "games", folder: "SNES", autoScan: true };
 
+test("keeps five previous portable layouts across a restart and skips index-only changes", async t => {
+  const { call, games, start, token } = await fixture(t);
+  await call("login", { token });
+  await call("save", { libraries: [snes] });
+  await call("rescan", { system: "snes" });
+  assert.deepEqual((await call("setup/status")).backups, []);
+  for (let number = 1; number <= 6; number++) {
+    const folder = "SNES-" + number;
+    await mkdir(join(games, folder));
+    await writeFile(join(games, folder, "Demo.sfc"), "sample");
+    await call("save", { libraries: [{ ...snes, folder }] });
+  }
+  await call("remove", { system: "snes" });
+  const { backups } = await call("setup/status");
+  assert.equal(backups.length, 5);
+  await start();
+  for (const [index, { id }] of backups.entries()) {
+    const result = await call("setup/backup?id=" + id);
+    assert.deepEqual(result, { schema: "rasterplay-library-layout", version: 1,
+      libraries: [{ ...snes, folder: "SNES-" + (6 - index) }] });
+  }
+  await call("setup/backup?id=../libraries.json", undefined, 404);
+});
+
 test("management is restricted to paired sessions, approved subfolders and same-origin submissions", async t => {
   const { call, start, state, games } = await fixture(t, { pairing: true });
   assert.equal((await call("status")).pairing, true);

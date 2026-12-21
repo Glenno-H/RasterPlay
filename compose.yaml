@@ -1,0 +1,46 @@
+services:
+  rasterplay:
+    image: ${RASTERPLAY_IMAGE:-rasterplay:local}
+    build: .
+    init: true
+    restart: unless-stopped
+    user: "${RASTERPLAY_UID:-1000}:${RASTERPLAY_GID:-1000}"
+    ports:
+      - "${RASTERPLAY_LISTEN:-127.0.0.1}:${RASTERPLAY_PORT:-5173}:5173"
+    environment:
+      REPLAY_LIBRARY_ROOT: /games
+      REPLAY_LIBRARY_STATE: /data/library
+      REPLAY_ART_DIR: /data/artwork
+      REPLAY_SETUP_INSTALL: ${RASTERPLAY_SETUP_INSTALL:-0}
+      REPLAY_APP_VERSION: ${RASTERPLAY_APP_VERSION:-}
+      REPLAY_SETUP_DEMO: ${RASTERPLAY_SETUP_DEMO:-0}
+      REPLAY_PUBLIC_ORIGIN: ${RASTERPLAY_PUBLIC_ORIGIN:-}
+    volumes:
+      - type: bind
+        source: ${RASTERPLAY_GAMES_DIR:-./games}
+        target: /games
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RASTERPLAY_DATA_DIR:-./data}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${RASTERPLAY_RUNTIME_DIR:-./runtime}
+        target: /runtime
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/api/setup/status').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

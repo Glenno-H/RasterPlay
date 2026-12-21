@@ -80,6 +80,7 @@ export class RasterPlayer extends EmulatorJS {
       read(coreFiles.wasm, "arrayBuffer"),
     ]);
     this.checkCoreCompatibility(build);
+    this.buildVersion = build.version;
     this.extensions = core.extensions;
     this.coreName = core.name;
     this.repository = core.repo;
@@ -118,4 +119,88 @@ export class RasterPlayer extends EmulatorJS {
   startGameError() {
     this.config.onFail?.();
   }
+}
+
+// Save states can depend on BIOS contents. Hash the bytes rather than the
+// browser-local firmware records so identical files work on other devices.
+export async function firmwareSignature(files) {
+  if (files.length === 0) return null;
+  if (!crypto.subtle) return false;
+  try {
+    const hash = async (bytes) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      byte => byte.toString(16).padStart(2, "0")).join("");
+    const signatures = await Promise.all(files.map(async ([name, bytes]) => [name, await hash(bytes)]));
+    signatures.sort((a, b) => (a[0] > b[0]) - (a[0] < b[0]));
+    return await hash(new TextEncoder().encode(JSON.stringify(signatures)));
+  } catch {
+    return false;
+  }
+}
+
+// These are cores with implemented user cheat-code handlers. The shared
+// libretro set_cheat wrapper is present even on cores with a stub handler.
+const cheatCores = new Set([
+  "fceumm", "nestopia", "snes9x", "gambatte", "mgba", "genesis_plus_gx",
+]);
+
+export function exposePlayerTools(player, options = {}) {
+  const manager = player.gameManager;
+  const supportsState = Boolean(manager.supportsStates?.());
+  const { frontend } = player;
+  const video = frontend.canvas;
+  // Pads may already have been discovered before the control menu existed.
+  // Assign those once now. EmulatorJS handles later connects and remaps.
+  if (frontend.gamepadSelection) {
+    for (const pad of player.gamepad.gamepads.filter(Boolean)) {
+      const slot = frontend.gamepadSelection.indexOf("");
+      const value = player.getGamepadSelectionValue(pad.index);
+      if (slot >= 0 && value && !frontend.gamepadSelection.includes(value))
+        frontend.gamepadSelection[slot] = value;
+    }
+    frontend.updateGamepadLabels();
+  }
+  parent.playerReady?.(window, {
+    variant: player.config.resumeFirmware === false ? null : JSON.stringify([
+      player.config.system, player.buildVersion, player.config.format,
+      player.config.resumeFirmware ?? null, player.config.images?.length ?? 1,
+      player.config.defaultOptions,
+    ]),
+    controls: player.frontend.controlMenu ? () => {
+      player.frontend.controlMenu.style.display = "";
+      window.focus();
+    } : null,
+    cheats: cheatCores.has(player.config.system) ? () => {
+      player.frontend.cheatMenu.style.display = "";
+      window.focus();
+    } : null,
+    active: () => !player.paused && !player.isNetplay,
+    state: supportsState ? () => manager.getState().slice() : null,
+    load: supportsState ? (state, disk) => {
+      if (disk !== undefined && options.setDisk) options.setDisk(disk);
+      manager.loadState(new Uint8Array(state));
+    } : null,
+    disk: options.getDisk,
+    screenshot: supportsState ? async () => {
+      // The bundled helper polls forever if the core can't take a screenshot.
+      // Bound the wait and take the core's actual frame, free of menus/effects.
+      const path = "/screenshot.png";
+      try { manager.FS.unlink(path); } catch {}
+      manager.functions.screenshot();
+      for (let attempt = 0; attempt < 20; attempt++) {
+        try {
+          return new Blob([manager.FS.readFile(path)], { type: "image/png" });
+        } catch {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+      }
+      // Some hardware renderers can only capture the frontend canvas.
+      return new Promise(resolve => {
+        const timer = setTimeout(() => resolve(null), 500);
+        requestAnimationFrame(() => video.toBlob(blob => {
+          clearTimeout(timer);
+          resolve(blob);
+        }));
+      });
+    } : null,
+  });
 }

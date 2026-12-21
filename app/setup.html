@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#11101b">
+    <title>Server setup · RasterPlay</title>
+    <link rel="icon" href="/brand/favicon-on-dark.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/brand/pwa-192.png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="stylesheet" href="/setup.css">
+    <script type="module" src="/setup.mjs"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a href="/" aria-label="RasterPlay library"><img src="/brand/wordmark-on-dark.svg" alt="RasterPlay" width="174" height="30"></a>
+      <a href="/settings">Settings</a>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>Set up RasterPlay</h1>
+        <p>Install emulators, connect your game folders and get ready to play.</p>
+      </div>
+      <div class="layout">
+        <nav aria-label="Setup steps" id="steps"></nav>
+        <article class="panel" aria-labelledby="stage">
+          <h2 id="stage" tabindex="-1">Checking the server…</h2>
+          <div id="content"></div>
+          <p id="feedback" role="status" aria-live="polite" hidden></p>
+          <footer class="actions" id="navigation"></footer>
+        </article>
+      </div>
+    </main>
+  </body>
+</html>

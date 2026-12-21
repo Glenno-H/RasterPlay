@@ -1,3 +1,8 @@
+import { clubApi } from "./club.mjs";
+import { healthApi } from "./health.mjs";
+import { vaultApi } from "./vault.mjs";
+import { setupApi } from "./setup.mjs";
+import { discoverApi } from "./discover.mjs";
 import { createHash } from "node:crypto";
 import { artworkManager } from "./art-jobs.mjs";
 import { attachArtwork } from "./artwork-cache.mjs";
@@ -112,9 +117,9 @@ async function loadIndex({ root, index, system }) {
       .update(entryKey(system, path))
       .digest("hex")
       .slice(0, 32);
-    const { region, genre, year } = metadata(path);
+    const { region, genre, year, publisher, release } = metadata(path);
     const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-    const item = { id, name, format, playable: playable(system, format), folder, region, genre, year };
+    const item = { id, name, format, playable: playable(system, format), folder, region, genre, year, ...(publisher && {publisher}), ...(release && {release}) };
     entries.set(id, { path, item, search: normalize(name) });
   }
   const info = summary(data);
@@ -335,6 +340,12 @@ export function libraryApi(options) {
     if (librariesConfig.has(system)) readers.set(system, cachedIndex(manager));
     else readers.delete(system);
   }, manager);
+  const services = { ...managed, readers, readLibrary, librariesConfig, readDisk };
+  const club = clubApi(services);
+  const health = healthApi(services);
+  const discover = discoverApi(services);
+  const setup = setupApi(services);
+  const vault = vaultApi({ libraryState: managed.state, ...options });
   return async (req, res) => {
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
@@ -349,6 +360,13 @@ export function libraryApi(options) {
           .writeHead(res.statusCode, { "Content-Type": "application/json; charset=utf-8" })
           .end(JSON.stringify(data));
       const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/manage/health") return await health(req, res, url, json);
+      if (url.pathname.startsWith("/api/club/")) return await club(req, res, url, json);
+      if (url.pathname.startsWith("/api/vault/")) return await vault(req, res);
+      if (url.pathname === "/api/discover" || url.pathname === "/api/manage/discover")
+        return await discover(req, res);
+      if (url.pathname.startsWith("/api/manage/setup/") || url.pathname === "/api/setup/status")
+        return await setup(req, res);
       if (url.pathname.startsWith("/api/manage/"))
         return await managed.handle(req, res, url, json);
       if (url.pathname.startsWith("/api/artwork/"))

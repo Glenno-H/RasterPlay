@@ -66,6 +66,9 @@ export async function portablePage() {
     'src="' + jsURL(adapter) + '"',
   );
   let entry = replaceOnce(main, '"./disk.mjs"', JSON.stringify(jsURL(disk)));
+  entry = replaceOnce(entry, '"./player-plus.mjs"', JSON.stringify(jsURL(
+    "export function playerTools(){return {begin(){}, stop(){}, ready(){}, leave(){}}}"
+  )));
   // The export only plays CPC disks. Keep the shared imports resolvable.
   entry = replaceOnce(entry, "const localSystems = true;", "const localSystems = false;");
   entry = replaceOnce(
@@ -134,7 +137,7 @@ export async function portablePage() {
     /\s*<!-- portable:settings-link:start -->[\s\S]*?<!-- portable:settings-link:end -->\s*/;
   if (page.match(settingsBlock)?.length !== 1)
     throw Error("Expected one settings link block");
-  page = page.replace(settingsBlock, "\n");
+  page = page.replace(settingsBlock, "\n").replace(/<!-- served:start -->[\s\S]*?<!-- served:end -->/g, "");
   page = replaceOnce(page, "<h2>Play your own game</h2>", "<h2>Play your own disk</h2>");
   page = replaceOnce(
     page,

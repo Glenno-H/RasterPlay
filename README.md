@@ -6,6 +6,23 @@ Find a game across your whole collection and play it in your browser. RasterPlay
 
 Press **/** and start typing. Search handles small typos, groups regional releases, and keeps your place when you come back from a game. Pick **System** to narrow the results or **Versions** to choose a particular release.
 
+## Try it out
+
+Select **Arcade** to walk along a row of cabinets built from your current search. Choose **TV mode** for fullscreen. Use the arrow keys or a standard controller to move between games.
+
+![RasterPlay arcade with five cabinets showing fictional games](docs/screenshots/arcade.png)
+
+| From the library | What you can do |
+| --- | --- |
+| **Discover** | Save smart searches, pick a surprise, compare screenshots and browse [hardware and game timelines](docs/discovery.md). |
+| **A game’s title** | See releases and related games, rate a game, add personal media, or open **Game tools** for translations and household scores. |
+| **Household** | Set a weekly high score, share a collection or post a tip on your server. |
+| **Save vault** | Back up compatible checkpoints or take them to another device with a private code. |
+| **Library health** | Check incomplete sets, missing covers, duplicate files and reference checksums. |
+| **Settings → Setup** | Connect existing RomM folders, restore a layout or set up players. |
+
+See the [playing and sharing guide](docs/play.md) for controls and limits. To start with Docker Compose or reuse RomM folders, follow [Self-host RasterPlay](docs/self-hosting.md).
+
 ## Quick start
 
 Use [Node.js](https://nodejs.org/) 22.13 or newer, [uv](https://docs.astral.sh/uv/) and desktop Chrome with WebGL 2. The installers use Python 3.10 or newer. [Download the ZIP](https://github.com/Glenno-H/RasterPlay/archive/refs/heads/main.zip) and extract it, or clone the repository with Git.
@@ -22,7 +39,13 @@ uv run tools/install-runtime.py
 node serve.mjs
 ```
 
-Open [RasterPlay on localhost](http://127.0.0.1:5173/). Select **All systems**, choose a machine and pick **Choose file**. The file stays in your browser. For a first game without a collection, run `python3 demo/make_disk.py` and open `demo/replay.dsk` on **Amstrad CPC**. Press Space to start and use the arrow keys to catch the falling stars.
+Open [RasterPlay on localhost](http://127.0.0.1:5173/). Select **All systems**, choose a machine and pick **Choose file**. The file stays in your browser. For a first game without a collection, run `python3 demo/make_disk.py`. Choose **Amstrad CPC** and open a disk from `demo/`. Press Space to start.
+
+| Original game | Disk | How to play |
+| --- | --- | --- |
+| Star Catch | `replay.dsk` | Use the arrows to catch falling stars. |
+| Signal Shift | `signal.dsk` | Tune left or right to catch 12 signals before power runs out. |
+| Moon Moth | `moth.dsk` | Fly with the arrows. Collect eight nectar and avoid the wasp. |
 
 The installer downloads the players from their upstream projects and verifies each file against [pinned hashes](tools/runtime.sha256). The CPC player includes firmware. Read the [third-party notes](THIRD_PARTY.md) before installing or sharing builds. Bring your own games and any additional firmware required by your system.
 
@@ -62,7 +85,7 @@ Click the folder-plus button on a game to add it to one or more personal collect
 ![Choosing between four releases of a fictional Super Nintendo game](docs/screenshots/versions.png)
 
 - **Artwork** starts with generated covers. [Enable downloads](docs/guide.md#download-artwork) to fetch missing images or [import a local cache](docs/guide.md#import-a-local-artwork-cache). Artwork hosts can see requested titles or IDs.
-- **Profiles and saves** live in the current browser. Keep backups before clearing site data or switching browser profiles.
+- **Profiles and saves** stay in the current browser by default. Export checkpoints before clearing site data. Online vaults and household posts are opt-in.
 - **Private hosting** requires care. The default server listens on loopback. Administrator pairing protects library changes. Playing games requires no login. Anyone you give access to can download indexed games. Use HTTPS with access controls if you run it on a private network. Keep it off the public internet.
 
 ## More information

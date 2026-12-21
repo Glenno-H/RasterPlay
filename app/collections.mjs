@@ -353,5 +353,15 @@ export function setupCollections({ browse, updateHeading }) {
   }
 
   const selectedName = () => entries.find((entry) => entry.id === activeId)?.name;
-  return { addButton, matches, params, selectedName, setSystem };
+  function importList({ title, members }) {
+    const base = title.slice(0, 52);
+    let name = base, counter = 1;
+    while (entries.some(entry => entry.name.toLowerCase() === name.toLowerCase()))
+      name = base + " (" + (++counter) + ")";
+    activeId = newId();
+    save([...entries, { id: activeId, name, members }], "Copied " + name + " to your collections.");
+    browse();
+  }
+  return { addButton, matches, params, selectedName, setSystem, importList,
+    lists: () => entries.filter(entry => entry.members.length) };
 }

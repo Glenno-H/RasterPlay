@@ -1,5 +1,6 @@
 import { programs, command, autoStart, maxCpcBytes } from "./disk.mjs";
 import { landscape } from "./art.mjs";
+import { playerTools } from "./player-plus.mjs";
 import {
   playerId,
   selectedCore,
@@ -21,6 +22,7 @@ const id = (name) => document.getElementById(name);
 const canvas = document.querySelector("canvas");
 new ResizeObserver(() => landscape(canvas)).observe(canvas);
 let selected, frame, current, timeout, pending, pendingOrigin, launchVersion = 0;
+const tools = playerTools(playerId);
 export function cancelLoad() {
   // Invalidate firmware waits as well as aborting disk reads. Navigation and
   // a newer selection must never be covered by an older launch.
@@ -45,6 +47,7 @@ function report(message = "") {
 }
 function stop() {
   clearTimeout(timeout);
+  tools.stop();
   frame?.remove();
   frame = null;
 }
@@ -68,6 +71,12 @@ window.playerStatus = (source, text) => {
   id("status").textContent = text;
   id("status").hidden = !text;
   if (!text) clearTimeout(timeout);
+};
+window.playerReady = (source, api) => tools.ready(source, api);
+window.diskChanged = (source, disk) => {
+  if (source !== frame?.contentWindow) return;
+  const picker = id("instructions").querySelector("select");
+  if (picker) picker.value = String(disk);
 };
 window.diskControls = (source, count) => {
   if (source !== frame?.contentWindow) return;
@@ -121,7 +130,7 @@ async function launch(game) {
   const version = ++launchVersion;
   report();
   stop();
-  current = game;
+  current = { ...game, resume: false };
   const emu = emulatorSystems.get(game.system);
   const amiga = game.system === "amiga";
   const preferences = amiga ? getPreferences() : null;
@@ -220,6 +229,7 @@ async function launch(game) {
   else if (amiga) frame.src = "/amiga";
   else frame.src = "/player";
   const player = frame;
+  tools.begin(player, game);
   frame.onload = () => {
     if (player !== frame) return;
     try {
@@ -261,7 +271,22 @@ async function launch(game) {
     30000,
   );
 }
-id("exit").onclick = back;
+id("exit").onclick = async () => {
+  const version = launchVersion;
+  const exit = id("exit");
+  exit.disabled = true;
+  let failure;
+  try {
+    await tools.leave();
+  } catch (error) {
+    failure = error.message || "Could not save your checkpoint.";
+  } finally {
+    exit.disabled = false;
+  }
+  if (version !== launchVersion) return;
+  back();
+  if (failure) report(failure);
+};
 id("reset").onclick = () => launch(current);
 id("choose-rom").onclick = () => id("rom").click();
 id("aros").onclick = () =>
@@ -394,7 +419,7 @@ id("disk").onchange = async (event) => {
 };
 
 // Both disk sources use the same validation, loader selection and manual picker.
-export async function openDisk(name, origin, read, system = "cpc", item) {
+export async function openDisk(name, origin, read, system = "cpc", item, { resume = false } = {}) {
   const request = beginLoad();
   const { signal } = request;
   pendingOrigin = origin;
@@ -442,6 +467,7 @@ export async function openDisk(name, origin, read, system = "cpc", item) {
         title: name.replace(/\.[^.]+$/, ""),
         origin,
         system,
+        resume,
         item: { ...item, format },
       });
       return;
@@ -469,6 +495,7 @@ export async function openDisk(name, origin, read, system = "cpc", item) {
           .replace(/\.[^.]+$/, ""),
         origin,
         system,
+        resume,
         item,
       });
       return;

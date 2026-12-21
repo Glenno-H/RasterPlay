@@ -71,6 +71,14 @@ def capture(browser, url, key):
         clip={"x": 110, "y": 0, "width": 1140, "height": 1260},
     )
 
+    page.get_by_role("button", name="Arcade", exact=True).click()
+    page.locator(".cabinet.lit").wait_for()
+    for _ in range(3):
+        page.keyboard.press("ArrowRight")
+    page.locator('.cabinet.lit[data-slot="3"]').wait_for()
+    page.mouse.move(0, 0)
+    page.locator(".arcade-floor").screenshot(path=OUTPUT / "arcade.png", animations="disabled")
+    page.keyboard.press("Escape")
     page.get_by_role("button", name="Collections for Amber Aqueduct.md").click()
     editor = page.locator("#collections-dialog")
     editor.get_by_label("Collection name").fill("Weekend favourites")

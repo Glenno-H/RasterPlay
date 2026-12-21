@@ -183,6 +183,18 @@ function makeItem(row, versionCount) {
   return { ...row.item, system: row.system, versionCount };
 }
 
+// Discovery uses the same release grouping and representatives as the shelf.
+export function* discoveryEntries(system, library) {
+  const index = indexed(system, library);
+  for (const [title, rows] of index.games) {
+    yield { title, releases: [...rows].sort(compareRelease).map(row => row.item) };
+  }
+}
+
+export function discoveryTitle(system, library, id) {
+  return indexed(system, library).byId.get(id)?.title;
+}
+
 function compareTitle(a, b) {
   return collator.compare(a.title, b.title) ||
     collator.compare(a.system, b.system) ||
