@@ -46,10 +46,20 @@ const releaseNote = /^(?:original|retail(?: version)?|(?:[a-z]+ )+release|(?:uk|
 const cpcRelease = /^(?:version (?:basic [0-9.]+|6128|464)|crack(?:ponx)?|gaps|kinoyhufo|nich|xor|cpc)$/i;
 const mediaPart = /^(?:disk|disc|side|part|face|cara|lado|seite)\b/i;
 // Only explicit media tags are stackable. Leave untagged numbers, parts,
-// subtitles and incomplete multi-disk sets in the title.
+// subtitles and incomplete Amiga sets in the title.
 const sideTag = /^(?:side|face|cara|lado|seite)[ _-]+([a-d]|[1-4])(?: of [2-4])?$/i;
 const cpcSource = /^(?:utilitaire|amstar & cpc|pc amstrad international)$/i;
 const distinctEdition = /^(?:demo|prototype|sample|beta|alpha|aga|ocs|ecs|cd32|cdtv)\b/i;
+
+// CPC disks remain independently launchable, even in a stack. Only interpret
+// numbered disks with a total or an explicit side, never a lone sequel number.
+function cpcMedia(stem) {
+  return stem
+    .replace(/_+((?:side|face|cara|lado|seite)_[a-d1-4])$/i, " ($1)")
+    .replace(/\s+-\s+((?:side|face|cara|lado|seite)\s+[a-d1-4]|dis[ck]\s+\d{1,2}(?:[ab]| of \d{1,2}))$/i, " ($1)")
+    .replace(/\((\d{1,2}) de (\d{1,2})\)(?:\s*#([12]))?$/i,
+      (_, n, total, side) => "(Disk " + n + " of " + total + ")" + (side ? " (Side " + side + ")" : ""));
+}
 
 function normalizedTitle(label, fallback) {
   const title = label.trim().replace(/^(.+),\s*(the|a|an)$/i, "$2 $1");
@@ -59,9 +69,10 @@ function normalizedTitle(label, fallback) {
 function describe(item, system) {
   const stem = item.name.slice(0, -(item.format.length + 1)).trim();
   // TOSEC commonly puts a publisher directly after the release year.
-  const labeled = stem.replace(/\((?:19|20)[\dx]{2}(?:-\d{2}){0,2}\)\(([^()]+)\)/i,
+  const source = system === "cpc" ? cpcMedia(stem) : stem;
+  const labeled = source.replace(/\((?:19|20)[\dx]{2}(?:-\d{2}){0,2}\)\(([^()]+)\)/i,
     (matched, publisher) => mediaPart.test(publisher) || distinctEdition.test(publisher) ? matched : "");
-  let preference = 0, side = "";
+  let preference = 0, side = "", disk = "";
   const label = labeled.replace(/\(([^()]+)\)|\[([^\[\]]+)\]/g, (matched, parens, brackets) => {
     const tag = (parens ?? brackets).trim();
     const face = sideTag.exec(tag);
@@ -69,7 +80,19 @@ function describe(item, system) {
       side = face[1].toLowerCase();
       return " ";
     }
-    if (system === "cpc" && brackets && cpcSource.test(tag)) return "";
+    if (system === "cpc") {
+      if (brackets && cpcSource.test(tag)) return "";
+      const part = /^dis[ck]\s+(\d{1,2})(?: of (\d{1,2})|([ab]))$/i.exec(tag);
+      if (part && !disk && Number(part[1]) > 0) {
+        const [, n, total, letter] = part;
+        if (total && (Number(total) < 2 || Number(n) > Number(total))) return matched;
+        if (letter && side) return matched;
+        disk = " disk " + n + (total ? " of " + total : "");
+        if (letter) side = letter.toLowerCase();
+        if (Number(n) > 1) preference -= 512;
+        return " ";
+      }
+    }
     if (releaseYear.test(tag) || releaseVersion.test(tag)) return "";
     if (tag === "!" || /^original$/i.test(tag)) {
       // Many CPC original dumps have unsupported track layouts. Keep them
@@ -92,14 +115,14 @@ function describe(item, system) {
   });
   const fallback = normalizeSearch(stem) || item.name;
   const baseTitle = normalizedTitle(label, fallback);
-  const diskTitle = side ? baseTitle + " side " + side : baseTitle;
+  const diskTitle = baseTitle + disk + (side ? " side " + side : "");
   const title = item.set
     ? normalizedTitle(label.replace(/\(disk \d{1,2} of \d{1,2}\)/i, ""), fallback)
     : baseTitle;
   // Even a cover on side B shouldn't make it the default boot disk.
   if (side && side !== "a" && side !== "1") preference -= 256;
   return { diskTitle, title, preference, compilation: /&/.test(label),
-    mediaPart: !!side || /[([](?:disk|disc|side)[ _]+|\b(?:disk|disc|side)[ _]+[a-z\d]$|#\d/i.test(label) };
+    mediaPart: !!disk || !!side || /[([](?:disk|disc|side)[ _]+|\b(?:disk|disc|side)[ _]+[a-z\d]$|#\d/i.test(label) };
 }
 
 function addGroup(groups, title, row) {

@@ -230,3 +230,25 @@ test("secondary sides cannot displace the boot side just because they have artwo
   assert.equal(games.total, 1);
   assert.equal(games.items[0].name, names[0]);
 });
+
+test("CPC stacks include explicit trailing and numbered media, preserving other titles", async t => {
+  const { get, reload } = await fixture(t);
+  const formats = ["- Side A", "- Side B", "__Side_A", "__Side_B", "(F) - Face 1", "(F) - Face 2", "(E) - Disk 1A",
+    "(E) - Disk 1B", "(Disk 1 of 2)", "(Disk 2 of 2)", "(1 de 2) #1", "(2 de 2) #2",
+    "(1 de 2)", "(2 de 2)", "(Side A)", "(Cara B)"];
+  const files = formats.map(label => "Signal " + label + ".dsk");
+  const distinct = ["Signal 2", "Signal - Side Arms", "Signal (Disk 2)", "Signal (Disk 3 of 2)",
+    "Signal (Objects Disk)", "Signal (1 de 2) & Second Game", "Signal #3"];
+  await reload("cpc", [...files, ...distinct.map(name => name + ".dsk")]);
+  const library = await get({ system: "cpc" });
+  assert.equal(library.total, distinct.length + 1);
+  const stack = library.items.find(i => i.versionCount === files.length);
+  assert.ok(stack);
+  const versions = await get({ system: "cpc", versions: stack.id });
+  assert.deepEqual(new Set(versions.items.map(i => i.name)), new Set(files));
+  assert.doesNotMatch(stack.name, /Side B|Face 2|Disk 1B|Disk 2|2 de 2/);
+  const disk = versions.items.find(i => i.name.includes("Disk 2 of 2"));
+  const exact = await get({ system: "cpc", versions: disk.id, filter: "disks" });
+  assert.equal(exact.total, 2);
+  assert.ok(exact.items.every(i => !i.set));
+});
