@@ -14,6 +14,7 @@
     <!-- served:start -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <script type="module" src="/pwa.mjs"></script>
+    <script type="module" src="/scenes/header.mjs"></script>
     <link href="/club.css" rel="stylesheet" />
     <link href="/discover.css" rel="stylesheet" />
     <link href="/player-plus.css" rel="stylesheet" />
@@ -83,6 +84,20 @@
             </label>
             <p id="count">Loading the library…</p>
           </div>
+          <!-- served:start -->
+          <div id="scene-controls" role="group" aria-label="Header artwork" hidden>
+            <button id="scene-prev" aria-label="Previous scene" title="Previous scene">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg>
+            </button>
+            <button id="scene-motion" aria-label="Pause animation">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path/></svg>
+            </button>
+            <button id="scene-next" aria-label="Next scene" title="Next scene">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg>
+            </button>
+            <span id="scene-name" role="status"></span>
+          </div>
+          <!-- served:end -->
         </article>
         <section id="personal">
           <div class="file">

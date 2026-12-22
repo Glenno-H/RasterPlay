@@ -18,7 +18,6 @@ export async function portablePage() {
     style,
     main,
     disk,
-    art,
     player,
     adapter,
     engine,
@@ -32,7 +31,6 @@ export async function portablePage() {
       "app/style.css",
       "app/main.mjs",
       "app/disk.mjs",
-      "app/art.mjs",
       "app/player.html",
       "app/player.mjs",
       "vendor/rvmplayer.cpc6128.0.1.1.min.js",
@@ -82,7 +80,6 @@ export async function portablePage() {
     JSON.stringify(jsURL(await read("app/zip.mjs"))),
   );
   entry = replaceOnce(entry, '"./arcade.mjs"', JSON.stringify(jsURL(await read("app/arcade.mjs"))));
-  entry = replaceOnce(entry, '"./art.mjs"', JSON.stringify(jsURL(art)));
   const kickstartURL = jsURL(await read("app/kickstart.mjs"));
   entry = replaceOnce(
     entry,
@@ -156,7 +153,7 @@ export async function portablePage() {
     "<!-- RVMPlayer 0.1.1, offline worklet URL and keyboard-only input\n" +
     license +
     "-->\n" +
-    page
+    page.replace(/[ \t]+$/gm, "")
   );
 }
 if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

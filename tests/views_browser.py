@@ -9,6 +9,70 @@ from playwright.sync_api import expect, sync_playwright
 from browser import root, disk
 
 
+def test_scenes(page, url):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.emulate_media(reduced_motion="reduce")
+    page.goto(url)
+    canvas = page.locator("#feature canvas")
+    label = page.locator("#scene-name")
+    motion = page.locator("#scene-motion")
+
+    def pixels():
+        return canvas.evaluate("c => c.toDataURL()")
+
+    def stationary():
+        before = pixels()
+        page.wait_for_timeout(280)
+        assert pixels() == before
+
+    def moving():
+        page.wait_for_function(
+            "before => document.querySelector('#feature canvas').toDataURL() !== before",
+            arg=pixels(), timeout=3000, polling=110)
+
+    expect(label).to_have_text("Orbital Express")
+    expect(motion).to_have_accessible_name("Play animation")
+    stationary()
+    page.emulate_media(reduced_motion="no-preference")
+    page.locator("#search").fill("Game 017")
+    expect(page.locator("#summary")).to_have_text("1 result")
+    scenes = set()
+    for _ in range(6):
+        scenes.add(label.inner_text())
+        moving()
+        page.click("#scene-next")
+    assert len(scenes) == 6
+    expect(label).to_have_text("Orbital Express")
+    expect(page.locator("#search")).to_have_value("Game 017")
+    page.click("#scene-prev")
+    expect(label).to_have_text("Sunset Lake")
+    motion.click()
+    stationary()
+    page.reload()
+    expect(label).to_have_text("Sunset Lake")
+    expect(motion).to_have_accessible_name("Play animation")
+    stationary()
+    for width in (320, 375, 680, 1024):
+        page.set_viewport_size({"width": width, "height": 720})
+        page.click("#scene-next")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        expect(page.locator("#search")).to_be_in_viewport()
+    motion.click()
+    moving()
+    page.click('[data-view="list"]')
+    expect(canvas).to_be_hidden()
+    stationary()
+    page.click('[data-view="shelf"]')
+    expect(canvas).to_be_visible()
+    moving()
+    page.emulate_media(reduced_motion="reduce")
+    expect(motion).to_have_accessible_name("Play animation")
+    stationary()
+    assert not errors, errors
+    print("All six scenes animate, pause, resize and preserve search and player preferences")
+
+
 def test(page, url):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -98,6 +162,7 @@ with TemporaryDirectory() as folder, sync_playwright() as pw:
             url = server.stdout.readline().split()[-1]
             browser = pw.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader"])
             try:
+                test_scenes(browser.new_page(), url)
                 test(browser.new_page(viewport={"width": 1100, "height": 800}), url)
             finally:
                 browser.close()

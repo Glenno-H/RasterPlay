@@ -77,6 +77,8 @@ const assets = new Map([
     "player.mjs",
     "disk.mjs",
     "art.mjs",
+    "scenes/header.mjs", "scenes/orbit.mjs", "scenes/keep.mjs",
+    "scenes/metro.mjs", "scenes/reef.mjs", "scenes/drive.mjs",
     "kickstart.mjs",
     "firmware.mjs",
     "arcade.mjs",

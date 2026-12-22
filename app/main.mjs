@@ -1,5 +1,4 @@
 import { programs, command, autoStart, maxCpcBytes } from "./disk.mjs";
-import { landscape } from "./art.mjs";
 import { playerTools } from "./player-plus.mjs";
 import {
   playerId,
@@ -19,8 +18,6 @@ import {
 } from "./kickstart.mjs";
 
 const id = (name) => document.getElementById(name);
-const canvas = document.querySelector("canvas");
-new ResizeObserver(() => landscape(canvas)).observe(canvas);
 let selected, frame, current, timeout, pending, pendingOrigin, launchVersion = 0;
 const tools = playerTools(playerId);
 export function cancelLoad() {

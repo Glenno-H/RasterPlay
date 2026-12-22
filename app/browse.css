@@ -369,3 +369,82 @@ html:has(#versions-dialog[open]) {
     grid-column: 2;
   }
 }
+
+/* Keep the scene controls away from the search box and the centre of the artwork. */
+#scene-controls {
+  display: flex;
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  background: #0c0a21cb;
+  border: 1px solid #eeeaff40;
+  border-radius: 100px;
+  box-shadow: 0 2px 10px #0c0a2126;
+  color: white;
+}
+#scene-controls button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: inherit;
+}
+#scene-controls button:hover,
+#scene-controls button:focus-visible {
+  background: #ffffff28;
+}
+#scene-controls svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#scene-motion svg {
+  fill: currentColor;
+  stroke: none;
+}
+#scene-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  #scene-controls button { width: 44px; min-height: 44px; }
+}
+@media (min-width: 651px) {
+  .connected #feature:after {
+    background: linear-gradient(90deg, #141227f5, #17142fd9 32%, #18153199 51%, transparent 70%);
+  }
+  #feature #count { max-width: 72%; }
+}
+@media (max-width: 650px) {
+  .connected #feature {
+    padding-top: clamp(122px, 32vw, 156px);
+    background: #19162e;
+  }
+  .connected #feature canvas { height: clamp(140px, 36vw, 180px); }
+  .connected #feature:after {
+    height: clamp(140px, 36vw, 180px);
+    background: linear-gradient(transparent 55%, #19162e55 70%, #19162e 100%);
+  }
+  #scene-controls {
+    inset: 10px auto auto 10px;
+  }
+}
+@media (min-width: 651px) and (max-width: 990px) {
+  #scene-controls {
+    flex-direction: column;
+    inset: 50% 8px auto auto;
+    transform: translateY(-50%);
+  }
+}

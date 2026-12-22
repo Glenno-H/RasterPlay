@@ -98,6 +98,8 @@ node scan.mjs && node scan.mjs amiga && node serve.mjs
 
 The scanner reads directory entries and sorts recognised media by filename. It skips hidden folders, NAS metadata and symlinks. It does not scrape artwork, identify unique titles, or open every disk. An empty scan or a directory read error leaves the last successful index in place. Run `node scan.mjs` for CPC or `node scan.mjs amiga` for Amiga with the same environment to refresh it after changes. The server picks up the replacement on the next search. If the share goes offline, the last index may remain searchable and disk reads can fail.
 
+On **Shelf**, the arrows in the header switch between six pixel-art scenes. The middle button pauses or resumes the animation. RasterPlay remembers your choices for this player in this browser. If your device requests reduced motion, the header starts paused.
+
 Choose **Shelf** for covers, **List** for filenames or **Spotlight** for a larger preview. In Spotlight use the left and right arrows to select a game and Enter to play. Your browser remembers the view. **Recent** keeps the last 30 library launches per system in this browser, including games that failed during emulation.
 
 The combined **Recent** view shows the latest 30 games across systems. Earlier versions kept separate lists without timestamps, so the combined view interleaves those older entries while preserving each system’s order. **Favourites** includes saved versions across all connected systems.
