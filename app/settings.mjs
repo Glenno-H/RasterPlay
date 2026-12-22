@@ -345,7 +345,7 @@ function library() {
       toggle(
         "groupDisks",
         "Group multi-disk games",
-        "Load complete Amiga sets together and switch disks during play.",
+        "Stack disk sides under Versions. Load complete Amiga sets together for disk switching.",
       ),
       toggle(
         "history",

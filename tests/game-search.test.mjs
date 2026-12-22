@@ -184,3 +184,49 @@ test("a plain CPC disk wins over a tagged original and prefix hits span machines
   assert.deepEqual(page(0).items.map(item => item.system), ["cpc", "cpc", "n64"]);
   assert.deepEqual(page(3).items.map(item => item.name), ["Example 2.dsk", "Example 3.dsk"]);
 });
+
+test("side labels stack per game while disk, file and saved-ID views stay exact", async t => {
+  const { get, reload } = await fixture(t);
+  const sides = [
+    "Signal (F) (Face A) (1987) [Original] [UTILITAIRE] (GAPS).dsk",
+    "Signal (F) (Face B) (1987) [Original] [UTILITAIRE] (GAPS).dsk",
+    "signal (French) (Side A).dsk",
+    "signal (French) (Side B).dsk",
+  ];
+  await reload("cpc", [...sides, "Signal 2.dsk", "Signal (Demo).dsk",
+    "Signal (Disk 2).dsk", "Signal (Part 2).dsk", "Signal (Side Story).dsk",
+    "Double [cara A] (1990).dsk", "Double (F) (Face B) (1990) [Amstar & CPC].dsk"]);
+  await reload("nes", ["Signal.nes"]);
+  const all = await get({ q: "signal" });
+  assert.equal(all.total, 7);
+  const stack = all.items.find(i => i.versionCount === 4);
+  assert.equal(stack.name, sides[2]);
+  const cpcPage = params => get({ system: "cpc", ...params });
+  assert.equal((await cpcPage({})).items.find(i => i.id === stack.id).versionCount, 4);
+  assert.equal((await cpcPage({ q: "double" })).items[0].versionCount, 2);
+  const versions = await cpcPage({ versions: stack.id });
+  assert.deepEqual(new Set(versions.items.map(i => i.name)), new Set(sides));
+  const secondary = versions.items.find(i => i.name === sides[3]);
+  assert.equal((await cpcPage({ q: "signal side b" })).items[0].id, secondary.id);
+  assert.equal((await cpcPage({ ids: secondary.id })).items[0].name, secondary.name);
+  assert.equal((await cpcPage({ versions: secondary.id })).total, 4);
+  assert.equal((await cpcPage({ versions: stack.id, year: "1987" })).total, 2);
+  const diskPage = await cpcPage({ versions: stack.id, filter: "disks" });
+  assert.deepEqual(new Set(diskPage.items.map(i => i.name)), new Set([sides[0], sides[2]]));
+  const files = await cpcPage({ filter: "all" });
+  assert.equal(files.total, 11);
+  assert.equal(files.items.filter(i => sides.includes(i.name)).length, 4);
+});
+
+test("secondary sides cannot displace the boot side just because they have artwork", () => {
+  const names = ["Example (1988)(Face A) [Original].dsk", "Example [Side B].dsk"];
+  const entries = new Map(names.map((name, i) => {
+    const item = { id: String(i), name, format: "dsk", playable: true };
+    if (i) item.art = { cover: "cover" };
+    return [item.id, { item, search: normalizeSearch(name) }];
+  }));
+  const games = gamePage({ filter: "games", q: "", limit: 30, offset: 0 },
+    [["cpc", { entries, info: { files: 2 } }]], []);
+  assert.equal(games.total, 1);
+  assert.equal(games.items[0].name, names[0]);
+});

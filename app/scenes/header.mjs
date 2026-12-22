@@ -103,69 +103,152 @@ function lake({ canvas, w, h, x, rect, random }) {
 
 const canvas = document.querySelector("#feature canvas");
 const controls = document.querySelector("#scene-controls");
+const label = document.querySelector("#scene-name");
 const motion = document.querySelector("#scene-motion");
+const pin = document.querySelector("#scene-pin");
 const reduce = matchMedia("(prefers-reduced-motion: reduce)");
 const key = profileKey("header");
+const rotationDuration = 30_000;
+const fadeDuration = 600;
 let choice;
 try { choice = JSON.parse(localStorage.getItem(key)); } catch {}
 let index = Math.max(0, scenes.findIndex(([id]) => id === choice?.scene));
 let userPaused = choice?.paused === true;
-let paused = reduce.matches || userPaused;
-let visible = false, timer, frame, time = 0;
+let pinned = choice?.pinned === true;
+let allowReducedMotion = false;
+let visible = false;
+let needsPaint = true;
+let timer, lastTick, frame, outgoing;
+let time = 0;
+let rotationTime = 0;
+
+const isVisible = () => visible && !document.hidden;
+const isPaused = () => userPaused || (reduce.matches && !allowReducedMotion);
 
 function save() {
   try {
-    localStorage.setItem(key, JSON.stringify({ scene: scenes[index][0], paused: userPaused }));
+    localStorage.setItem(key, JSON.stringify({ scene: scenes[index][0], paused: userPaused, pinned }));
   } catch { /* Still usable without browser storage. */ }
 }
-function schedule() {
-  clearInterval(timer);
-  if (!frame || paused || !visible || document.hidden) return;
-  timer = setInterval(() => {
-    time += 1 / 12;
-    frame(time);
-  }, 1000 / 12);
+
+function updateClock() {
+  const now = performance.now();
+  const elapsed = now - lastTick;
+  lastTick = now;
+  time += elapsed;
+  if (!pinned) rotationTime += elapsed;
 }
+
+function stopTimer() {
+  if (timer === undefined) return;
+  updateClock();
+  clearInterval(timer);
+  timer = undefined;
+}
+
 function render() {
-  if (!canvas.clientWidth || !canvas.clientHeight) {
-    frame = null;
-  } else {
-    const [, name, scene] = scenes[index];
-    frame = paint(canvas, scene);
-    frame(time);
-    const label = document.querySelector("#scene-name");
-    if (label.textContent !== name) label.textContent = name;
+  if (needsPaint) {
+    if (!canvas.clientWidth || !canvas.clientHeight) return;
+    frame = paint(canvas, scenes[index][2]);
+    needsPaint = false;
     controls.hidden = false;
   }
-  schedule();
+  frame(time / 1000);
+  if (!outgoing) return;
+  const progress = Math.min(time / fadeDuration, 1);
+  if (progress === 1) {
+    outgoing = undefined;
+    return;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.globalAlpha = 1 - progress * progress * (3 - 2 * progress);
+  ctx.drawImage(outgoing, 0, 0, canvas.width, canvas.height);
+  ctx.globalAlpha = 1;
 }
-function change(step) {
+
+function schedule() {
+  if (!isVisible()) {
+    stopTimer();
+    return;
+  }
+  if (needsPaint) render();
+  if (timer !== undefined || !frame || isPaused()) return;
+  lastTick = performance.now();
+  timer = setInterval(() => {
+    if (!isVisible()) return;
+    updateClock();
+    if (rotationTime >= rotationDuration && !pinned) change(1);
+    else render();
+  }, 1000 / 12);
+}
+
+function change(step, manual = false) {
+  if (timer !== undefined) updateClock();
+  if (isVisible() && frame && !reduce.matches && !isPaused()) {
+    const snapshot = document.createElement("canvas");
+    snapshot.width = canvas.width;
+    snapshot.height = canvas.height;
+    snapshot.getContext("2d").drawImage(canvas, 0, 0);
+    outgoing = snapshot;
+  } else {
+    outgoing = undefined;
+  }
   index = (index + step + scenes.length) % scenes.length;
+  label.textContent = scenes[index][1];
   time = 0;
-  render();
-  save();
+  rotationTime = 0;
+  needsPaint = true;
+  schedule();
+  if (manual) save();
 }
+
 function updateMotion() {
+  const paused = isPaused();
   motion.title = paused ? "Play animation" : "Pause animation";
   motion.setAttribute("aria-label", motion.title);
   motion.querySelector("path").setAttribute("d", paused
     ? "M5 2.5L17 10 5 17.5Z" : "M4 3h4v14H4zM12 3h4v14h-4z");
+  if (paused) stopTimer();
+  if ((paused || reduce.matches) && outgoing) {
+    outgoing = undefined;
+    if (isVisible()) render();
+    else needsPaint = true;
+  }
   schedule();
 }
-document.querySelector("#scene-prev").onclick = () => change(-1);
-document.querySelector("#scene-next").onclick = () => change(1);
+
+function updatePin() {
+  pin.setAttribute("aria-pressed", String(pinned));
+  pin.title = pinned ? "Unpin this scene" : "Pin this scene";
+}
+
+document.querySelector("#scene-prev").onclick = () => change(-1, true);
+document.querySelector("#scene-next").onclick = () => change(1, true);
 motion.onclick = () => {
-  userPaused = paused = !paused;
+  userPaused = !isPaused();
+  allowReducedMotion = reduce.matches && !userPaused;
   updateMotion();
   save();
 };
+pin.onclick = () => {
+  if (timer !== undefined) updateClock();
+  pinned = !pinned;
+  rotationTime = 0;
+  updatePin();
+  save();
+};
 reduce.addEventListener("change", () => {
-  paused = reduce.matches || userPaused;
+  allowReducedMotion = false;
   updateMotion();
 });
+label.textContent = scenes[index][1];
+updatePin();
 updateMotion();
 document.addEventListener("visibilitychange", schedule);
-new ResizeObserver(render).observe(canvas);
+new ResizeObserver(() => {
+  needsPaint = true;
+  schedule();
+}).observe(canvas);
 new IntersectionObserver(([entry]) => {
   visible = entry.isIntersecting;
   schedule();

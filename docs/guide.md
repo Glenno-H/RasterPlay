@@ -10,7 +10,7 @@ Run `node serve.mjs` with Node 22.13+ from this folder. Open [RasterPlay on loca
 
 RasterPlay opens **All games** across the connected libraries. Type a title or press **/** to focus search. The **System** filter narrows results without losing your search. Badges identify the machine for each result. Search ranks title matches first and tolerates a missing, extra, swapped or wrong letter in words of four or more characters. Short words and numbers stay literal.
 
-Releases with common filename tags share one card per system. **Versions** lists the full filenames and lets you launch or favourite a specific release. **All files** shows every individual file, including unsupported media. Grouping uses filenames, so unusual names may split a game or group unrelated editions. The scanner leaves files untouched.
+Releases with common filename tags share one card per system. In **Games**, labels such as `(Side A)`, `(Face B)` and `[Cara A]` also stack together. Play prefers the first side. You can launch any side separately from **Versions**. **Versions** lists the full filenames and lets you launch or favourite a specific release. **All files** shows every individual file, including unsupported media. Grouping uses filenames, so unusual names may split a game or group unrelated editions. The scanner leaves files untouched.
 
 Open **All systems** beside the System filter. Search the illustrated catalogue by machine, emulator or file extension. Each card shows which player is installed and whether a server library is available. Use **Choose file** on a card to launch a game from this device. **Browse library** opens indexed games on the server. **Library setup** opens the shared library wizard for that machine and includes manual server instructions.
 
@@ -98,7 +98,7 @@ node scan.mjs && node scan.mjs amiga && node serve.mjs
 
 The scanner reads directory entries and sorts recognised media by filename. It skips hidden folders, NAS metadata and symlinks. It does not scrape artwork, identify unique titles, or open every disk. An empty scan or a directory read error leaves the last successful index in place. Run `node scan.mjs` for CPC or `node scan.mjs amiga` for Amiga with the same environment to refresh it after changes. The server picks up the replacement on the next search. If the share goes offline, the last index may remain searchable and disk reads can fail.
 
-On **Shelf**, the arrows in the header switch between six pixel-art scenes. The middle button pauses or resumes the animation. RasterPlay remembers your choices for this player in this browser. If your device requests reduced motion, the header starts paused.
+On **Shelf**, the header fades to the next of six scenes every 30 seconds while visible. Use the arrows to switch immediately. **Pin scene** keeps the current scene animated without rotating. The arrows change which scene is pinned. Unpin to restart rotation. **Pause animation** stops both motion and rotation. RasterPlay remembers your manual choices for this player in this browser. If your device requests reduced motion, the header starts paused and skips fades.
 
 Choose **Shelf** for covers, **List** for filenames or **Spotlight** for a larger preview. In Spotlight use the left and right arrows to select a game and Enter to play. Your browser remembers the view. **Recent** keeps the last 30 library launches per system in this browser, including games that failed during emulation.
 

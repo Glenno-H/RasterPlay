@@ -22,6 +22,19 @@ def run(page, url):
     expect(page.locator("#summary")).to_have_text("6 results")
     expect(page.locator("#count")).to_contain_text("6 games across 4 systems")
     assert len(set(rows.evaluate_all("els => els.map(e => e.dataset.library)"))) == 4
+    search.fill("starforge")
+    expect(rows).to_have_count(1)
+    expect(rows.locator(".name")).to_contain_text("Side A")
+    rows.locator("[data-versions]").click()
+    sides = page.locator("#versions-dialog .version-row")
+    expect(sides).to_have_count(4)
+    expect(sides.locator(".play")).to_have_count(4)
+    assert set(sides.locator(".version-name").all_text_contents()) == set(side_files)
+    page.keyboard.press("Escape")
+    page.click('[data-filter="all"]')
+    expect(rows).to_have_count(4)
+    page.click('[data-filter="disks"]')
+    expect(rows).to_have_count(1)
     search.fill("starlgiht")
     expect(rows).to_have_count(3)
     expect(rows.locator(".platform-badge")).to_have_count(3)
@@ -73,7 +86,7 @@ def run(page, url):
     expect(rows).to_have_count(1)
     expect(rows.first.locator(".name")).to_have_text(filename)
     page.click('[data-filter="all"]')
-    expect(page.locator("#summary")).to_have_text("38 results")
+    expect(page.locator("#summary")).to_have_text("41 results")
     page.click('[data-filter="disks"]')
     search.fill("Starlight")
     expect(rows).to_have_count(3)
@@ -98,8 +111,11 @@ def run(page, url):
 with TemporaryDirectory() as folder, sync_playwright() as pw:
     env = {k: v for k, v in os.environ.items() if not k.startswith("REPLAY_")}
     env["PORT"] = "0"
+    side_files = ["Starforge (F) (Face A) (1987) [Original] [UTILITAIRE] (GAPS).dsk",
+                  "Starforge (F) (Face B) (1987) [Original] [UTILITAIRE] (GAPS).dsk",
+                  "Starforge (French) (Side A).dsk", "Starforge (French) (Side B).dsk"]
     files = {
-        "cpc": {**{f"Starlight (Rev {i}).dsk": disk for i in range(32)}, "Tape.cdt": b"", "Other.dsk": disk},
+        "cpc": {**{f"Starlight (Rev {i}).dsk": disk for i in range(32)}, "Tape.cdt": b"", **dict.fromkeys(side_files, disk)},
         "nes": {"Starlight.nes": rom("nes")[1], "Next.nes": rom("nes")[1]},
         "amiga": {"Starlight.adf": b""},
         "n64": {"Galaxy.z64": b""},

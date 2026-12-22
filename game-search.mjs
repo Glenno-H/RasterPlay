@@ -44,7 +44,11 @@ const dumpCode = /^(?:a|b|cr|f|h|o|p|t|tr|u)\d*(?: .+)?$/i;
 const modifiedDump = /^(?:(?:cracked|trained|hacked)(?: by .+)?|trainer|alt(?:ernat(?:e|ive))?(?: \d+)?|bugs?)$/i;
 const releaseNote = /^(?:original|retail(?: version)?|(?:[a-z]+ )+release|(?:uk|usa|us|europe|japan|spain|france|germany|italy) retail(?: version)?|\d{2,4}k|cngsoft|cp\/?m)$/i;
 const cpcRelease = /^(?:version (?:basic [0-9.]+|6128|464)|crack(?:ponx)?|gaps|kinoyhufo|nich|xor|cpc)$/i;
-const mediaPart = /^(?:disk|disc|side|part)\b/i;
+const mediaPart = /^(?:disk|disc|side|part|face|cara|lado|seite)\b/i;
+// Only explicit media tags are stackable. Leave untagged numbers, parts,
+// subtitles and incomplete multi-disk sets in the title.
+const sideTag = /^(?:side|face|cara|lado|seite)[ _-]+([a-d]|[1-4])(?: of [2-4])?$/i;
+const cpcSource = /^(?:utilitaire|amstar & cpc|pc amstrad international)$/i;
 const distinctEdition = /^(?:demo|prototype|sample|beta|alpha|aga|ocs|ecs|cd32|cdtv)\b/i;
 
 function normalizedTitle(label, fallback) {
@@ -57,9 +61,15 @@ function describe(item, system) {
   // TOSEC commonly puts a publisher directly after the release year.
   const labeled = stem.replace(/\((?:19|20)[\dx]{2}(?:-\d{2}){0,2}\)\(([^()]+)\)/i,
     (matched, publisher) => mediaPart.test(publisher) || distinctEdition.test(publisher) ? matched : "");
-  let preference = 0;
+  let preference = 0, side = "";
   const label = labeled.replace(/\(([^()]+)\)|\[([^\[\]]+)\]/g, (matched, parens, brackets) => {
     const tag = (parens ?? brackets).trim();
+    const face = sideTag.exec(tag);
+    if (face && !side) {
+      side = face[1].toLowerCase();
+      return " ";
+    }
+    if (system === "cpc" && brackets && cpcSource.test(tag)) return "";
     if (releaseYear.test(tag) || releaseVersion.test(tag)) return "";
     if (tag === "!" || /^original$/i.test(tag)) {
       // Many CPC original dumps have unsupported track layouts. Keep them
@@ -81,12 +91,15 @@ function describe(item, system) {
     return matched;
   });
   const fallback = normalizeSearch(stem) || item.name;
-  const diskTitle = normalizedTitle(label, fallback);
+  const baseTitle = normalizedTitle(label, fallback);
+  const diskTitle = side ? baseTitle + " side " + side : baseTitle;
   const title = item.set
     ? normalizedTitle(label.replace(/\(disk \d{1,2} of \d{1,2}\)/i, ""), fallback)
-    : diskTitle;
+    : baseTitle;
+  // Even a cover on side B shouldn't make it the default boot disk.
+  if (side && side !== "a" && side !== "1") preference -= 256;
   return { diskTitle, title, preference, compilation: /&/.test(label),
-    mediaPart: /[([](?:disk|disc|side)[ _]+|\b(?:disk|disc|side)[ _]+[a-z\d]$|#\d/i.test(label) };
+    mediaPart: !!side || /[([](?:disk|disc|side)[ _]+|\b(?:disk|disc|side)[ _]+[a-z\d]$|#\d/i.test(label) };
 }
 
 function addGroup(groups, title, row) {

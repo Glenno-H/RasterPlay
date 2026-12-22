@@ -410,6 +410,13 @@ html:has(#versions-dialog[open]) {
   fill: currentColor;
   stroke: none;
 }
+#scene-controls #scene-pin[aria-pressed="true"] {
+  background: #ffffff28;
+  color: #ffd293;
+}
+#scene-pin[aria-pressed="true"] svg {
+  fill: currentColor;
+}
 #scene-name {
   position: absolute;
   width: 1px;

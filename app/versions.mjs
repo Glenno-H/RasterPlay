@@ -132,9 +132,8 @@ export function setupVersions({ play, heart, photo, label, groupDisks, collectio
 
   async function loadPage(selection) {
     const { item, controller } = selection;
-    const filter = item.system === "cpc" || (item.system === "amiga" && !groupDisks)
-      ? "disks"
-      : "games";
+    // Resolve the same group that supplied the card, including disk sides.
+    const filter = groupDisks ? "games" : "disks";
     const params = new URLSearchParams({
       ...selection.filters,
       system: item.system,
