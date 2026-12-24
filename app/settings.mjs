@@ -446,9 +446,10 @@ function route() {
   queryController?.abort();
   const fragment = location.hash.slice(1);
   const id = /^amiga\/([0-9a-f]{32})$/.exec(fragment)?.[1];
+  const picture = /^art\/([a-z0-9]{1,20})\/([0-9a-f]{32})$/.exec(fragment);
   page = id
     ? "emulator"
-    : Object.hasOwn(pages, fragment)
+    : picture ? "art" : Object.hasOwn(pages, fragment)
       ? fragment
       : "library";
   if (
@@ -472,6 +473,13 @@ function route() {
   notify("");
   render(true);
   if (id) loadGame(id, request);
+  if (picture) {
+    const [, system, game] = picture;
+    const manager = artManager;
+    getArtworkGame(system, game)
+      .then((item) => { if (manager === artManager) manager?.openGame(system, item); })
+      .catch(() => { if (manager === artManager) notify("That game isn’t available. Find it below instead."); });
+  }
 }
 function modal(title, content, label = "Done", apply) {
   const generation = ++modalGeneration;

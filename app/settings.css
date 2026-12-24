@@ -1204,6 +1204,69 @@ nav a:hover {
 .art-replace-fields button {
   margin-top: 12px;
 }
+.art-hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.art-correction-form > .art-versions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.art-versions input {
+  accent-color: var(--pink);
+  margin: 0;
+}
+.art-own fieldset {
+  min-width: 0;
+  margin: 14px 0 0;
+  padding: 12px 14px 14px;
+  border: 1px dashed var(--edge);
+  border-radius: 9px;
+}
+.art-own.dropping fieldset {
+  border-color: var(--pink);
+  background: #392332;
+}
+.art-own legend {
+  padding: 0 5px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.art-own-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 10px;
+}
+.art-file {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 5px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: #252338;
+  font-weight: 700;
+  cursor: pointer;
+}
+.art-file:focus-within {
+  outline: 3px solid var(--pink);
+  outline-offset: 2px;
+}
+.art-file input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.art-own fieldset:disabled .art-file {
+  opacity: .55;
+  cursor: default;
+}
 .art-game-images {
   display: flex;
   margin-top: 8px;

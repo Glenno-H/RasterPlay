@@ -3,7 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldToServer, setTimeout as delay } from "node:timers/promises";
 import { kinds, openArtStore } from "./art-store.mjs";
-import { imageType, maxImageBytes } from "./artwork-cache.mjs";
+import { digest, imageType, maxImageBytes } from "./artwork-cache.mjs";
+import { discoveryTitle, versionIds } from "./game-search.mjs";
 import * as sources from "./art-providers.mjs";
 
 const problem = (status, message) => Object.assign(Error(message), { status });
@@ -12,30 +13,41 @@ const normalize = s => s.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "")
 const active = job => ["running", "paused"].includes(job?.state);
 const busy = () => problem(429, "Artwork requests are busy. Try again shortly.");
 
-async function body(req) {
+async function receive(req, type, limit) {
   const origin = process.env.REPLAY_PUBLIC_ORIGIN || (req.socket.encrypted ? "https://" : "http://") + req.headers.host;
   if (req.headers.origin !== origin || req.headers["x-rasterplay"] !== "1" ||
-      !/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] ?? ""))
+      !type.test(req.headers["content-type"] ?? ""))
     throw problem(403, "Use the artwork controls on this server.");
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 4096) throw problem(413, "Request too large.");
+    if (size > limit) throw problem(413, "Request too large.");
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks, size);
+}
+
+async function body(req) {
+  const bytes = await receive(req, /^application\/json(?:\s*;|$)/i, 4096);
   try {
-    const data = JSON.parse(Buffer.concat(chunks));
+    const data = JSON.parse(bytes);
     if (data && typeof data === "object" && !Array.isArray(data)) return data;
   } catch {}
   throw problem(400, "Invalid request.");
 }
 
+// The host can give a large collection more room than the default 2 GiB.
+function storageLimit() {
+  const bytes = Number(process.env.REPLAY_ART_MAX_BYTES);
+  return Number.isSafeInteger(bytes) && bytes >= 64 * 1024 * 1024 ? bytes : undefined;
+}
+
 export function artworkManager(readers, read, {
-  directory = process.env.REPLAY_ART_DIR, limit, fetchImpl = fetch,
+  directory = process.env.REPLAY_ART_DIR, limit = storageLimit(), fetchImpl = fetch,
   catalogue = sources.catalogue, providers = sources.providers,
 } = {}) {
-  let store, job, controller, requests = 0, searches = 0;
+  let store, job, controller, requests = 0, searches = 0, uploads = 0;
   let reason = "Set REPLAY_ART_DIR to a dedicated writable directory and restart the server.";
   if (directory) {
     try {
@@ -59,12 +71,22 @@ export function artworkManager(readers, read, {
   const choices = (system, provider, wanted) => providers.filter(p =>
     (provider === "all" || p.id === provider) && p.systems.includes(system) &&
     p.kinds.some(kind => wanted.includes(kind)));
+  const automatic = (...args) => choices(...args).filter(p => !p.manual);
 
   // Coalesce overlapping searches. Expire unsuccessful catalogues too, to
   // avoid hammering a rate-limited API. Keep at most two large trees.
   const trees = new Map(), candidates = new Map();
+  // A bulk provider sends one big file for every system. Read it once a week,
+  // save the lists of all connected systems, and never read it twice at once.
+  let bulkRead = Promise.resolve();
+  const weekly = 7 * 86400000;
+  const loadBulk = (id, system) => bulkRead = bulkRead.catch(() => {}).then(async () =>
+    await store.snapshot(id + "/" + system, weekly) ??
+    catalogue(id, system, { fetchImpl, systems: [...readers.keys()],
+      share: (other, items) => store.saveCatalogue(id + "/" + other, items) }));
   async function tree(id, system) {
     const key = id + "/" + system;
+    const bulk = providers.find(p => p.id === id)?.bulk;
     let entry = trees.get(key);
     if (!entry || entry.until < Date.now()) {
       trees.delete(key);
@@ -74,7 +96,8 @@ export function artworkManager(readers, read, {
         trees.delete(free[0]);
       }
       entry = { pending: true, until: Date.now() + 3600000 };
-      entry.promise = store.catalogue(key, () => catalogue(id, system, { fetchImpl })).catch(error => {
+      entry.promise = store.catalogue(key,
+        bulk ? () => loadBulk(id, system) : () => catalogue(id, system, { fetchImpl }), bulk && weekly).catch(error => {
         entry.until = Date.now() + (/rate limit|HTTP (403|429)/.test(error.message) ? 3600000 : 60000);
         throw error;
       }).finally(() => { entry.pending = false; });
@@ -96,6 +119,7 @@ export function artworkManager(readers, read, {
       });
       if (!response.ok || !response.body || Number(response.headers.get("content-length")) > maxImageBytes) {
         await response.body?.cancel();
+        if (response.ok && response.body) throw Error("Image too large");
         throw Error("Image unavailable (HTTP " + response.status + ")");
       }
       let length = 0;
@@ -113,6 +137,8 @@ export function artworkManager(readers, read, {
 
   async function run(current, signal) {
     let consecutive = 0, available = false, saved = current.downloaded;
+    // Versions share a picture. Don't ask for a missing one again for each.
+    const unusable = new Set();
     try {
       const libraries = [];
       for (const system of current.systems) {
@@ -135,7 +161,7 @@ export function artworkManager(readers, read, {
         }
         current.system = system;
         const matchers = [];
-        for (const p of choices(system, current.provider, current.kinds)) {
+        for (const p of automatic(system, current.provider, current.kinds)) {
           try {
             const items = await tree(p.id, system);
             signal.throwIfAborted();
@@ -153,9 +179,9 @@ export function artworkManager(readers, read, {
           signal.throwIfAborted();
           const missing = current.kinds.filter(kind => !item.art?.[kind]);
           if (missing.length && matchers.length) {
-            const matches = matchers.map(match => match([item.name]));
+            const matches = matchers.map(match => match([item.name], discoveryTitle(system, library, item.id)));
             for (const kind of missing) {
-              const hit = matches.find(m => m[kind])?.[kind];
+              const hit = matches.find(m => m[kind] && !unusable.has(m[kind].url))?.[kind];
               if (!hit) continue;
               let data;
               if (!store.lookup(hit.url)) {
@@ -167,6 +193,9 @@ export function artworkManager(readers, read, {
                 } catch (error) {
                   signal.throwIfAborted();
                   current.failed++;
+                  unusable.add(hit.url);
+                  // One missing, oversized or damaged image isn't an outage.
+                  if (/HTTP (404|410)|too large|Invalid (image|source)/.test(error.message)) continue;
                   if (++consecutive >= 5 || /rate limit|HTTP (403|429)/.test(error.message))
                     throw problem(502, "Provider unavailable or rate limited. Try again later.");
                   continue;
@@ -208,7 +237,7 @@ export function artworkManager(readers, read, {
       if (!Array.isArray(wanted) || !wanted.length || !wanted.every(k => kinds.includes(k)))
         throw problem(400, "Choose artwork types.");
       const systems = [...readers.keys()].filter(s => (selected ? selected.includes(s) : system === "all" || s === system) &&
-        choices(s, provider, wanted).length);
+        automatic(s, provider, wanted).length);
       if (!systems.length) throw problem(400, "Choose a connected library and available provider.");
       job = { id: randomUUID(), systems, provider, kinds: [...new Set(wanted)], processed: 0,
         total: 0, downloaded: 0, matched: 0, failed: 0, system: systems[0] };
@@ -239,26 +268,45 @@ export function artworkManager(readers, read, {
     if (searches >= 2) throw busy();
     searches++;
     try {
-      const words = normalize(q.replace(/\.[a-z0-9]{1,6}$/i, "").replace(/\s*[(\[].*$/, "")).split(" ");
-      const items = [];
+      const wanted = normalize(q.replace(/\.[a-z0-9]{1,6}$/i, "").replace(/\s*[(\[].*$/, "")) || normalize(q);
+      const words = wanted.split(" ");
+      const found = [], waiting = [];
       let success = false;
       for (const p of list) {
         let entries;
-        try { entries = await tree(p.id, system); } catch { continue; }
+        try {
+          if (p.bulk) {
+            // Its first download outlasts a search, so it continues without us.
+            entries = await store.snapshot(p.id + "/" + system);
+            if (!entries) {
+              tree(p.id, system).catch(() => {});
+              waiting.push(p.name);
+              continue;
+            }
+          } else entries = await tree(p.id, system);
+        } catch { continue; }
         success = true;
+        const hits = [];
         for (const entry of entries) {
           if (entry.kind !== kind) continue;
-          const text = normalize(entry.name + " " + (entry.alias ?? ""));
+          const text = normalize([entry.name, entry.alias ?? "", ...(entry.names ?? [])].join(" "));
           if (!words.every(word => text.includes(word))) continue;
-          const { id, name } = entry;
-          if (candidates.size >= 256) candidates.delete(candidates.keys().next().value);
-          candidates.set(id, { ...entry, provider: p.id, system });
-          items.push({ id, name, provider: p.id, kind, preview: "/api/artwork/preview/" + id });
-          if (items.length >= 6) return { items };
+          const title = normalize(entry.title ?? entry.name.replace(/\s*[(\[].*$/, ""));
+          hits.push({ entry, rank: title === wanted ? 0 : title.startsWith(wanted) ? 1 : 2 });
         }
+        found.push({ provider: p.id, hits: hits.sort((a, b) => a.rank - b.rank).slice(0, 24) });
       }
-      if (!success) throw problem(502, "Catalogue unavailable. Try again later.");
-      return { items };
+      if (!success && !waiting.length) throw problem(502, "Catalogue unavailable. Try again later.");
+      // Take turns, so one large catalogue can't hide the others.
+      const items = [];
+      for (let i = 0; i < 24; i++) for (const { provider, hits } of found) {
+        if (!hits[i] || items.length >= 24) continue;
+        const { entry } = hits[i];
+        if (candidates.size >= 256) candidates.delete(candidates.keys().next().value);
+        candidates.set(entry.id, { ...entry, provider, system });
+        items.push({ id: entry.id, name: entry.name, provider, kind, preview: "/api/artwork/preview/" + entry.id });
+      }
+      return { items, ...(waiting.length && { waiting }) };
     } finally { searches--; }
   }
   async function edit(action, data) {
@@ -267,15 +315,38 @@ export function artworkManager(readers, read, {
     if (action === "search") return search(data);
     const library = await read(system);
     if (!library.entries.has(game)) throw problem(404, "Game unavailable.");
-    if (action === "clear") store.clear(system, library, game, kind);
+    const games = data.versions === true ? versionIds(system, library, game) : [game];
+    if (action === "clear") for (const id of games) store.clear(system, library, id, kind);
     else {
       const entry = candidates.get(id);
       if (!entry || entry.system !== system || entry.kind !== kind || entry.provider !== provider)
         throw problem(400, "Search for the image again.");
       const bytes = store.lookup(entry.url) ? null : await download(entry.url);
-      store.link(system, await read(system), game, kind, entry.url, bytes, true);
+      await use(system, games, kind, entry.url, bytes);
     }
-    return { ok: true };
+    return { ok: true, games: games.length };
+  }
+  async function use(system, games, kind, url, bytes) {
+    const latest = await read(system);
+    for (const id of games) store.link(system, latest, id, kind, url, bytes, true);
+  }
+  // A picture from the player's own device. It is stored like any other image:
+  // checked by its content, limited in size and never run or fetched by address.
+  async function upload(req) {
+    const params = new URL(req.url, "http://localhost").searchParams;
+    const [system, game, kind] = ["system", "game", "kind"].map(name => params.get(name));
+    if (!readers.has(system) || !kinds.includes(kind)) throw problem(400, "Invalid system or artwork type.");
+    if (uploads >= 2) throw busy();
+    uploads++;
+    try {
+      const bytes = await receive(req, /^image\/(?:png|jpeg|webp|gif)$/i, maxImageBytes);
+      if (!imageType(bytes)) throw problem(415, "Choose a PNG, JPEG, WebP or GIF image.");
+      const library = await read(system);
+      if (!library.entries.has(game)) throw problem(404, "Game unavailable.");
+      const games = params.get("versions") === "1" ? versionIds(system, library, game) : [game];
+      await use(system, games, kind, "upload:" + digest(bytes), bytes);
+      return { ok: true, games: games.length };
+    } finally { uploads--; }
   }
   return {
     get enabled() { return !!store; },
@@ -317,6 +388,7 @@ export function artworkManager(readers, read, {
             "Content-Security-Policy": "default-src 'none'; sandbox" }).end(data);
         }
         if (req.method !== "POST") throw problem(405, "Use the artwork controls.");
+        if (action === "upload") return json(await upload(req));
         const data = await body(req);
         if (["start", "pause", "resume", "cancel"].includes(action)) return json(command(action, data));
         if (["search", "apply", "clear"].includes(action)) return json(await edit(action, data));

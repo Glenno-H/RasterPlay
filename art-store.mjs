@@ -52,6 +52,7 @@ export function openArtStore(directory, limit = 2048 * MiB) {
       PRIMARY KEY (system,game,kind,manual)
     );
     CREATE INDEX IF NOT EXISTS by_hash ON links(system,hash);
+    CREATE INDEX IF NOT EXISTS image_links ON links(hash);
     CREATE TABLE IF NOT EXISTS catalogues (key TEXT PRIMARY KEY, updated INTEGER, data BLOB);
     CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT);
   `);
@@ -64,23 +65,41 @@ export function openArtStore(directory, limit = 2048 * MiB) {
   const putSource = q("INSERT OR REPLACE INTO sources VALUES (?,?)");
   const putLink = q("INSERT OR REPLACE INTO links VALUES (?,?,?,?,?)");
   const dropManual = q("DELETE FROM links WHERE system=? AND game=? AND kind=? AND manual=1");
+  const manualLink = q("SELECT hash FROM links WHERE system=? AND game=? AND kind=? AND manual=1");
+  const unused = q("SELECT size FROM images WHERE hash=? AND NOT EXISTS (SELECT 1 FROM links WHERE hash=images.hash)");
+  const dropSources = q("DELETE FROM sources WHERE hash=?"), dropImage = q("DELETE FROM images WHERE hash=?");
   const savedTree = q("SELECT updated,data FROM catalogues WHERE key=?");
   const saveTree = q("INSERT OR REPLACE INTO catalogues VALUES (?,?,?)");
   const treeBytes = q("SELECT coalesce(sum(length(data)),0) AS n FROM catalogues");
   const evictTree = q("DELETE FROM catalogues WHERE key=(SELECT key FROM catalogues ORDER BY updated LIMIT 1)");
   const saveJob = q("INSERT OR REPLACE INTO jobs VALUES (1,?)");
+  // Give the space back once no game uses a picture that somebody replaced.
+  function release(hash) {
+    const row = hash && unused.get(hash);
+    if (!row) return;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      dropSources.run(hash);
+      dropImage.run(hash);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    bytes -= row.size;
+  }
   let bytes = q("SELECT coalesce(sum(size),0) AS n FROM images").get().n;
   return {
     limit, get bytes() { return bytes; },
     // Catalogue metadata has its own bounded budget. Reuse the last good
     // snapshot during outages, even across restarts. Never cache a failed fetch.
-    async catalogue(key, load) {
+    async catalogue(key, load, maxAge = 86400000) {
       const row = savedTree.get(key);
       let previous;
       if (row) {
         try {
           previous = JSON.parse(await expand(row.data, { maxOutputLength: 32 * MiB }));
-          if (row.updated > Date.now() - 86400000) return previous;
+          if (row.updated > Date.now() - maxAge) return previous;
         } catch { /* Rebuild unreadable metadata from the original provider. */ }
       }
       let items;
@@ -89,16 +108,24 @@ export function openArtStore(directory, limit = 2048 * MiB) {
         if (previous) return previous;
         throw error;
       }
-      const disk = statfsSync(directory);
-      if (disk.bavail * disk.bsize > 600 * MiB) {
-        const data = JSON.stringify(items);
-        if (Buffer.byteLength(data) <= 32 * MiB) {
-          const compressed = await compress(data, { level: 1 });
-          while (treeBytes.get().n + compressed.length > 64 * MiB) evictTree.run();
-          saveTree.run(key, Date.now(), compressed);
-        }
-      }
+      await this.saveCatalogue(key, items);
       return items;
+    },
+    async saveCatalogue(key, items) {
+      const disk = statfsSync(directory);
+      if (disk.bavail * disk.bsize <= 600 * MiB) return;
+      const data = JSON.stringify(items);
+      if (Buffer.byteLength(data) > 32 * MiB) return;
+      const compressed = await compress(data, { level: 1 });
+      while (treeBytes.get().n + compressed.length > 64 * MiB) evictTree.run();
+      saveTree.run(key, Date.now(), compressed);
+    },
+    // The last good list, whatever its age unless a limit is given.
+    async snapshot(key, maxAge = Infinity) {
+      const row = savedTree.get(key);
+      if (!row || row.updated <= Date.now() - maxAge) return;
+      try { return JSON.parse(await expand(row.data, { maxOutputLength: 32 * MiB })); }
+      catch { /* An unreadable list is downloaded again. */ }
     },
     load() { return JSON.parse(q("SELECT data FROM jobs").get()?.data || "null"); },
     save(job) { saveJob.run(JSON.stringify(job)); },
@@ -133,6 +160,7 @@ export function openArtStore(directory, limit = 2048 * MiB) {
         if (bytes + data.length > limit || disk.bavail * disk.bsize < 512 * MiB + data.length)
           throw Object.assign(Error("Artwork storage limit reached. Existing images are safe."), { quota: true });
       }
+      const replaced = manual ? manualLink.get(system, game, kind)?.hash : undefined;
       db.exec("BEGIN IMMEDIATE");
       try {
         if (fresh) putImage.run(hash, data, data.length);
@@ -144,6 +172,7 @@ export function openArtStore(directory, limit = 2048 * MiB) {
         throw error;
       }
       if (fresh) bytes += data.length;
+      if (replaced !== hash) release(replaced);
       if (!Object.hasOwn(entry, "imported")) entry.imported = entry.item.art;
       (entry[manual ? "overrides" : "automatic"] ??= {})[kind] = hash;
       update(library, entry);
@@ -152,7 +181,9 @@ export function openArtStore(directory, limit = 2048 * MiB) {
     clear(system, library, game, kind) {
       const entry = library.entries.get(game);
       if (!entry?.overrides?.[kind]) return;
+      const replaced = manualLink.get(system, game, kind)?.hash;
       dropManual.run(system, game, kind);
+      release(replaced);
       delete entry.overrides[kind];
       update(library, entry);
     },

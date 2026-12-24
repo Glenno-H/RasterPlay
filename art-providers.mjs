@@ -1,10 +1,14 @@
 // Provider requests use public system catalogues. ROM filenames are matched locally.
 import { createHash } from "node:crypto";
+import { launchbox, launchboxImages, launchboxSystems } from "./launchbox.mjs";
+import { describeRelease, titleKey } from "./titles.mjs";
 
 const api = "https://api.github.com/repos/";
 const raw = "https://raw.githubusercontent.com/";
 const slotArt = "https://felipecpaiva.github.io/slot-nes-snes-art/";
-export const imageHosts = ["raw.githubusercontent.com", "felipecpaiva.github.io"];
+const archive = "https://archive.org/";
+export const imageHosts = ["raw.githubusercontent.com", "felipecpaiva.github.io",
+  new URL(launchboxImages).host, new URL(archive).host];
 const kinds = ["cover", "screen", "title", "logo"];
 const libretroSystems = {
   cpc: "Amstrad - CPC",
@@ -56,10 +60,15 @@ const libretroSystems = {
 };
 export const providers = [
   { id: "libretro", name: "Libretro", systems: Object.keys(libretroSystems), kinds },
+  // One download covers every system, so the queue asks for them together.
+  { id: "launchbox", name: "LaunchBox Games Database", systems: launchboxSystems, kinds, bulk: true },
+  // Many of these show a BASIC prompt, so a person has to pick the good ones.
+  { id: "archive", name: "Internet Archive", systems: ["cpc"], kinds: ["screen"], manual: true },
   { id: "progetto-snaps", name: "progetto-SNAPS", systems: ["arcade", "mame"], kinds: ["screen", "title"] },
   { id: "slot-art", name: "Slot Art (ScreenScraper)", systems: ["nes", "snes"], kinds: ["logo"] },
 ];
 
+const computers = new Set(["cpc", "cpcalt", "amiga"]);
 const directories = new Map([
   ["Named_Boxarts", "cover"], ["Named_Snaps", "screen"],
   ["Named_Titles", "title"], ["Named_Logos", "logo"],
@@ -159,6 +168,8 @@ async function libretro(system, options) {
       const name = file?.match(imageFile)?.[1];
       if (extra !== undefined || !kind || !name) continue;
       const hints = {};
+      // Home computer dumps carry cracker and disk tags that no picture has.
+      if (computers.has(system)) hints.loose = true;
       if (system === "snes") hints.satellaview = index === 1;
       if (system === "wonderswan") hints.format = index ? ".wsc" : ".ws";
       if (system === "ngp") hints.format = index ? ".ngc" : ".ngp";
@@ -222,11 +233,29 @@ async function slotLogos(system, options) {
   return [...entries.values()];
 }
 
-export async function catalogue(providerId, systemId, { signal, fetchImpl = fetch } = {}) {
+// Emulator screenshots of the archive's own CPC disks. The Amiga collection is
+// left out: many of its pictures show a disk that failed to start.
+async function archiveScreens(system, options) {
+  const query = new URLSearchParams({ q: "collection:softwarelibrary_cpc AND mediatype:software", rows: "10000", output: "json" });
+  for (const name of ["identifier", "title"]) query.append("fl[]", name);
+  const docs = JSON.parse(await readText(archive + "advancedsearch.php?" + query, options))?.response?.docs;
+  if (!Array.isArray(docs)) throw Error("Internet Archive catalogue is invalid");
+  return docs.filter(({ identifier, title }) => typeof title === "string" && title.length <= 240 &&
+    /^[\w.-]{1,100}$/.test(identifier)).map(({ identifier, title }) =>
+    entry(title, "screen", archive + "services/img/" + identifier, { loose: true }));
+}
+
+export async function catalogue(providerId, systemId, { signal, fetchImpl = fetch, systems, share } = {}) {
   const provider = providers.find(({ id }) => id === providerId);
   if (!provider?.systems.includes(systemId)) throw Error("Artwork provider does not support this system");
   const options = { signal, fetchImpl };
-  const read = { libretro, "progetto-snaps": progetto, "slot-art": slotLogos };
+  const read = { libretro, "progetto-snaps": progetto, "slot-art": slotLogos, archive: archiveScreens,
+    launchbox: async system => {
+      const wanted = [...new Set([system, ...(systems ?? [])])].filter(id => provider.systems.includes(id));
+      const found = await launchbox(wanted, { ...options, entry });
+      for (const [id, items] of found) if (id !== system && items.length) await share?.(id, items);
+      return found.get(system);
+    } };
   const entries = await read[providerId](systemId, options);
   if (!entries.length) throw Error("Artwork provider returned an empty catalogue");
   return [...new Map(entries.map(item => [item.id, item])).values()];
@@ -250,7 +279,7 @@ const regionPriority = ["world", "usa", "europe", "uk", "japan"];
 const suffix = /\s*(?:\(([^()]*)\)|\[([^\[\]]*)\])$/u;
 const regionAliases = new Map([
   ["united states", "usa"], ["united kingdom", "uk"],
-  ["south korea", "korea"], ["ntsc-u", "usa"], ["ntsc-j", "japan"],
+  ["south korea", "korea"], ["north america", "usa"], ["ntsc-u", "usa"], ["ntsc-j", "japan"],
 ]);
 
 function canonical(value) {
@@ -322,20 +351,39 @@ function score(game, art, item) {
     Number(game.disc === art.disc) + Number(game.disc === 1);
 }
 
+const noLabels = new Set();
+// The same key that stacks the library, so a picture reaches every version.
+function looseKeys({ name, title, names = [] }) {
+  if (title) return [title, ...names].map(titleKey);
+  return [describeRelease({ name: name + ".x", format: "x" }, "amiga", noLabels).key];
+}
+
+function looseScore(game, art, item) {
+  // A listing or a remake decades apart is a different game. Later dates
+  // belong to the person who copied the disk.
+  const year = Number(game.year), other = Number(item.year ?? art.year);
+  if (year && year < 2000 && other && Math.abs(year - other) > 4) return -Infinity;
+  return Math.max(0, regionScore(game.location, art.location)) - 40 * (item.rank ?? 0) -
+    100 * Number(art.disc > 1);
+}
+
+// An exact release wins. For loose catalogues, any picture of the same title
+// will do when there's no exact one. The library passes the title's stack key.
 export function prepareMatches(entries) {
-  const index = new Map();
+  const index = new Map(), titles = new Map();
+  const add = (map, key, value) => {
+    if (!key) return;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(value);
+  };
   for (const item of entries) {
     if (!kinds.includes(item.kind) || typeof item.name !== "string") continue;
     const art = describe(item.name);
-    const keys = new Set([art.key, item.alias && fold(item.alias)]);
-    for (const key of keys) {
-      if (!key) continue;
-      if (!index.has(key)) index.set(key, []);
-      index.get(key).push({ art, item });
-    }
+    if (!item.title) for (const key of new Set([art.key, item.alias && fold(item.alias)])) add(index, key, { art, item });
+    if (item.loose) for (const key of new Set(looseKeys(item))) add(titles, key, { art, item });
   }
-  return filenames => {
-    const best = new Map();
+  return (filenames, title) => {
+    const best = new Map(), loose = new Map();
     for (const filename of filenames) {
       if (typeof filename !== "string") continue;
       const leaf = filename.split(/[\\/]/).at(-1);
@@ -351,8 +399,13 @@ export function prepareMatches(entries) {
           existing.ambiguous = true;
         }
       }
+      for (const { art, item } of titles.get(title ?? titleKey(game.key)) ?? []) {
+        const value = looseScore(game, art, item);
+        if (value > (loose.get(item.kind)?.value ?? -Infinity)) loose.set(item.kind, { value, item });
+      }
     }
     const result = {};
+    for (const [kind, { item }] of loose) result[kind] = item;
     for (const [kind, { item, ambiguous }] of best) {
       if (!ambiguous) result[kind] = item;
     }

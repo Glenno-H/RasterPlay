@@ -305,7 +305,9 @@ export function setupDiscover({ play, systemName, photo, club, showArtwork = () 
       const download = el("a", "Download this game’s metadata");
       download.href = "/api/discover?" + new URLSearchParams({ action: "download", system: current.system, id: current.id });
       download.download = "game-metadata.json";
-      buttons.append(download);
+      const artwork = el("a", "Change artwork");
+      artwork.href = "/settings#art/" + current.system + "/" + current.id;
+      buttons.append(artwork, download);
       body.append(buttons);
       const hero = el("div", undefined, "discover-hero");
       if (photo) hero.append(photo(current, "cover"));

@@ -7,6 +7,7 @@ export const artKinds = {
   logo: "Logo",
 };
 
+const webTerms = { cover: "box art", screen: "screenshot", title: "title screen", logo: "logo png" };
 const active = (job) => ["running", "paused"].includes(job?.state);
 const option = (id, name) => `<option value="${clean(id)}">${clean(name)}</option>`;
 const count = (value, singular) => `${num(value)} ${singular}${value === 1 ? "" : "s"}`;
@@ -27,19 +28,41 @@ const localImage = (url) => {
 
 async function request(action, data, signal) {
   const deadline = AbortSignal.timeout(data ? 30000 : 10000);
+  const image = data instanceof Blob;
   const res = await fetch("/api/artwork/" + action, {
     cache: "no-store",
     signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
     ...(data && {
       method: "POST",
-      headers: { "X-RasterPlay": "1", "Content-Type": "application/json" },
-      body: JSON.stringify(data),
+      headers: { "X-RasterPlay": "1", "Content-Type": image ? data.type : "application/json" },
+      body: image ? data : JSON.stringify(data),
     }),
   });
   const payload = await res.json().catch(() => null);
   if (!res.ok || !payload)
     throw Error(payload?.error || "Couldn’t reach the artwork service. Try again.");
   return payload;
+}
+
+const uploadTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+const uploadLimit = 2 * 1048576, longestSide = 1200;
+
+// Shrink large photos and scans here, so the server never has to decode one.
+async function preparePicture(file) {
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); }
+  catch { throw Error("Choose a PNG, JPEG, WebP or GIF image."); }
+  try {
+    const scale = Math.min(1, longestSide / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1 && file.size <= uploadLimit && uploadTypes.includes(file.type)) return file;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.88));
+    if (!blob || blob.size > uploadLimit) throw Error("That image is too large. Choose a smaller one.");
+    return blob;
+  } finally { bitmap.close(); }
 }
 
 export function mountArtManager(panel, correction, systems, onCoverageChange, getGame) {
@@ -70,9 +93,10 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
         <fieldset class="art-kinds">
           <legend>Artwork types</legend>
           ${Object.entries(artKinds).map(([id, label]) =>
-            `<label><input type="checkbox" name="kinds" value="${id}" checked> ${label}</label>`
+            `<label><input type="checkbox" name="kinds" value="${id}"${id === "logo" ? "" : " checked"}> ${label}</label>`
           ).join("")}
         </fieldset>
+        <p class="art-hint">Screenshots and title screens are small. Covers and logos use the most space.</p>
         <button class="primary" type="submit">Download missing artwork</button>
       </fieldset>
     </form>
@@ -102,7 +126,8 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
       (system === "all"
         ? provider.systems.some((id) => Object.hasOwn(systems, id))
         : provider.systems.includes(system)) &&
-      (!kind || provider.kinds.includes(kind)),
+      // Some catalogues are only for choosing a picture by hand.
+      (kind ? provider.kinds.includes(kind) : !provider.manual),
     );
   }
 
@@ -116,7 +141,7 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
   }
 
   function syncForm() {
-    const supported = new Set((status?.providers ?? []).flatMap((provider) => provider.systems));
+    const supported = new Set(choices("all").flatMap((provider) => provider.systems));
     updateOptions(systemField, [
       ["all", "All connected systems"],
       ...Object.entries(systems).filter(([id]) => supported.has(id)),
@@ -284,6 +309,12 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
     form.elements.kind.disabled = selection.busy || selection.needsRefresh;
     for (const button of resultList().querySelectorAll("button"))
       button.disabled = !status?.enabled || selection.busy || selection.needsRefresh;
+    const own = correction.querySelector(".art-own fieldset");
+    own.disabled = !status?.enabled || selection.busy || selection.needsRefresh;
+    const title = form.elements.query.value.replace(/\.[a-z0-9]{1,6}$/i, "").replace(/\s*[([].*$/, "").trim();
+    correction.querySelector(".art-web").href = "https://www.google.com/search?" + new URLSearchParams({
+      udm: "2", q: [title, systems[selection.system] ?? selection.system, webTerms[kind]].join(" "),
+    });
     const isManual = selection.item.manual?.includes(kind);
     const clear = form.querySelector("[data-clear-art]");
     clear.hidden = selection.needsRefresh || !isManual;
@@ -338,7 +369,10 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
       }, current.signal);
       if (current.signal.aborted || !ownsView()) return;
       candidates = result.items;
-      message(candidates.length ? count(candidates.length, "artwork result") : "No artwork found. Try a shorter title or another provider.");
+      const waiting = result.waiting?.length
+        ? ` ${result.waiting.join(" and ")} is still getting its list. Search again in a minute for more.` : "";
+      message((candidates.length ? count(candidates.length, "artwork result") + "."
+        : waiting ? "Nothing yet." : "No artwork found. Try a shorter title, another provider or your own picture.") + waiting);
       resultList().innerHTML = candidates.map((item, index) => {
         const src = localImage(item.preview);
         const provider = status?.providers.find(({ id }) => id === item.provider)?.name ?? item.provider;
@@ -355,20 +389,27 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
     }
   }
 
-  async function changeSelection(action, candidate) {
+  // Apply a catalogue result, store the player's own picture, or clear either.
+  async function changeSelection(action, value) {
     const chosen = selection;
     if (!chosen || chosen.busy || chosen.needsRefresh || !status?.enabled) return;
-    const kind = correctionForm().elements.kind.value;
-    if (candidate && candidate.kind !== kind) return;
-    const target = { system: chosen.system, game: chosen.item.id, kind };
+    const form = correctionForm();
+    const kind = form.elements.kind.value;
+    if (action === "apply" && value?.kind !== kind) return;
+    const versions = form.elements.versions.checked;
+    const target = { system: chosen.system, game: chosen.item.id, kind, ...(versions && { versions }) };
     chosen.busy = true;
     search?.abort();
     syncCorrection();
-    message(action === "apply" ? "Saving selected artwork…" : "Clearing manual artwork…");
+    message(action === "clear" ? "Clearing manual artwork…" : "Saving selected artwork…");
     message("", true);
     let saved = false;
     try {
-      await request(action, candidate ? { ...target, provider: candidate.provider, id: candidate.id } : target);
+      let result;
+      if (action === "upload") {
+        const picture = await preparePicture(value);
+        result = await request("upload?" + new URLSearchParams({ ...target, ...(versions && { versions: "1" }) }), picture);
+      } else result = await request(action, value ? { ...target, provider: value.provider, id: value.id } : target);
       saved = true;
       if (ownsView()) onCoverageChange();
       if (selection !== chosen || !ownsView()) return;
@@ -377,7 +418,8 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
       });
       if (selection !== chosen || !ownsView()) return;
       resetResults();
-      message(action === "apply" ? "Artwork saved." : "Manual selection cleared.");
+      message((action === "clear" ? "Manual selection cleared" : "Artwork saved") +
+        (result.games > 1 ? ` for ${num(result.games)} versions.` : "."));
     } catch (error) {
       if (selection !== chosen || !ownsView()) return;
       if (saved) {
@@ -418,6 +460,7 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
           <p class="art-selection-note"></p>
           <button type="button" class="secondary" data-clear-art hidden>Clear manual selection</button>
         </div>
+        <label class="art-versions"><input type="checkbox" name="versions" checked> Change every version of this game</label>
         <p class="art-replace-note" hidden></p>
         <fieldset class="art-replace-fields">
           <legend>Find replacement artwork</legend>
@@ -428,6 +471,14 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
           <button type="submit" class="primary">Search artwork</button>
         </fieldset>
       </form>
+      <div class="art-own"><fieldset>
+        <legend>Or use your own picture</legend>
+        <p>Choose a file, drop one here, or copy a picture and paste it on this page.</p>
+        <div class="art-own-actions">
+          <label class="art-file">Choose a picture <input type="file" accept="${uploadTypes.join(",")}"></label>
+          <a class="art-web" target="_blank" rel="noopener noreferrer">Find pictures on the web ↗</a>
+        </div>
+      </fieldset></div>
       <p class="art-correction-status" role="status" hidden></p>
       <p class="art-correction-error" role="alert" hidden></p>
       <div class="art-candidates"></div>`;
@@ -435,11 +486,30 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
     form.addEventListener("submit", lookUp);
     form.elements.kind.addEventListener("change", () => { resetResults(); syncCorrection(); });
     form.elements.provider.addEventListener("change", resetResults);
-    form.elements.query.addEventListener("input", resetResults);
+    form.elements.query.addEventListener("input", () => { resetResults(); syncCorrection(); });
+    const own = correction.querySelector(".art-own");
+    own.querySelector("input").addEventListener("change", ({ target }) => {
+      if (target.files[0]) changeSelection("upload", target.files[0]);
+      target.value = "";
+    });
+    for (const type of ["dragenter", "dragover"]) own.addEventListener(type, (event) => {
+      event.preventDefault();
+      own.classList.add("dropping");
+    });
+    own.addEventListener("dragleave", (event) => {
+      if (!own.contains(event.relatedTarget)) own.classList.remove("dropping");
+    });
+    own.addEventListener("drop", (event) => {
+      event.preventDefault();
+      own.classList.remove("dropping");
+      const [file] = event.dataTransfer.files;
+      if (file) changeSelection("upload", file);
+      else message("Save the picture first, then drop the file here. You can also copy and paste it.", true);
+    });
     form.querySelector("[data-clear-art]").addEventListener("click", () => changeSelection("clear"));
     correction.querySelector("[data-close-art]").addEventListener("click", () => {
       closeGame();
-      button.focus();
+      (button?.isConnected ? button : document.querySelector("h1"))?.focus();
     });
     resultList().addEventListener("click", (event) => {
       const button = event.target.closest("[data-art-result]");
@@ -448,6 +518,13 @@ export function mountArtManager(panel, correction, systems, onCoverageChange, ge
     syncCorrection();
     correction.querySelector("h3").focus();
   }
+
+  document.addEventListener("paste", (event) => {
+    const file = [...event.clipboardData?.files ?? []].find(({ type }) => type.startsWith("image/"));
+    if (!selection || !file) return;
+    event.preventDefault();
+    changeSelection("upload", file);
+  }, { signal: owner.signal });
 
   if (!document.hidden) load();
   return {

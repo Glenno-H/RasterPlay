@@ -61,6 +61,11 @@ def test(page, url):
         else:
             assert route.request.method == "POST"
             assert route.request.headers["x-rasterplay"] == "1"
+            if action == "upload":
+                requests.append((action, {key: value[0] for key, value in parse_qs(parsed.query).items()},
+                                 route.request.headers["content-type"], len(route.request.post_data_buffer)))
+                manual = True
+                return route.fulfill(json={"ok": True, "games": 3})
             data = route.request.post_data_json
             requests.append((action, data))
             if action == "start":
@@ -79,7 +84,7 @@ def test(page, url):
                 }]})
             if action in ("apply", "clear"):
                 manual = action == "apply"
-                return route.fulfill(json={"ok": True})
+                return route.fulfill(json={"ok": True, "games": 3 if data.get("versions") else 1})
         return route.fulfill(json={
             "enabled": mode == "enabled", "providers": PROVIDERS, "job": job,
             "reason": "Artwork downloads are disabled on this server.",
@@ -155,23 +160,60 @@ def test(page, url):
     preview.scroll_into_view_if_needed()
     page.wait_for_function("document.querySelector('.art-preview img').naturalWidth > 0")
     picker.get_by_role("button", name="Use artwork for Example <Game> (Europe)").click()
-    expect(picker).to_contain_text("Artwork saved.")
+    expect(picker).to_contain_text("Artwork saved for 3 versions.")
     expect(picker.get_by_role("img", name="Current artwork")).to_have_attribute("src", "/api/amiga/art/" + COVER)
     expect(page.locator("#results")).to_contain_text("Cover · Manual")
     expect(page.locator("#art-coverage")).to_contain_text("1 cover")
     expect(page.locator("#art-coverage")).to_contain_text("2 title screens")
     assert requests[-2:] == [
         ("search", {"system": "amiga", "provider": "all", "kind": "cover", "q": "Example <Game>"}),
-        ("apply", {"system": "amiga", "game": GAME, "kind": "cover", "provider": "retro", "id": "cover-1"}),
+        ("apply", {"system": "amiga", "game": GAME, "kind": "cover", "versions": True, "provider": "retro", "id": "cover-1"}),
     ]
+    picker.get_by_label("Change every version of this game").uncheck()
     picker.get_by_role("button", name="Clear manual selection").click()
     expect(picker).to_contain_text("Manual selection cleared.")
     expect(picker.get_by_role("img", name="Current artwork")).to_be_hidden()
     expect(page.locator("#results")).to_contain_text("No cached images")
     assert requests[-1] == ("clear", {"system": "amiga", "game": GAME, "kind": "cover"})
+
+    web = picker.get_by_role("link", name="Find pictures on the web")
+    query = parse_qs(urlsplit(web.get_attribute("href")).query)["q"][0]
+    assert query == "Example <Game> Amiga box art", query
+    assert web.get_attribute("rel") == "noopener noreferrer"
+    small = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    picker.locator("input[type=file]").set_input_files({"name": "mine.png", "mimeType": "image/png", "buffer": small})
+    expect(picker).to_contain_text("Artwork saved for 3 versions.")
+    target = {"system": "amiga", "game": GAME, "kind": "cover"}
+    assert requests[-1] == ("upload", target, "image/png", len(small)), requests[-1]
+    picker.get_by_label("Change every version of this game").check()
+    # Paste a picture that is too wide. The browser shrinks it before sending.
+    page.evaluate("""async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 2400; canvas.height = 600;
+        canvas.getContext('2d').fillRect(0, 0, 900, 600);
+        const blob = await new Promise(done => canvas.toBlob(done));
+        const data = new DataTransfer();
+        data.items.add(new File([blob], 'wide.png', {type: 'image/png'}));
+        document.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true}));
+    }""")
+    for _ in range(50):
+        if requests[-1][0] == "upload" and requests[-1][2] == "image/webp":
+            break
+        page.wait_for_timeout(100)
+    assert requests[-1][:3] == ("upload", {**target, "versions": "1"}, "image/webp"), requests[-1]
+    count = len(requests)
+    picker.locator("input[type=file]").set_input_files({"name": "x.png", "mimeType": "image/png", "buffer": b"text"})
+    expect(picker.get_by_role("alert")).to_contain_text("Choose a PNG, JPEG, WebP or GIF")
+    assert len(requests) == count
     picker.get_by_role("button", name="Close").click()
     expect(picker).to_be_hidden()
     expect(page.get_by_role("button", name="Manage artwork")).to_be_focused()
+
+    # A game's details page links straight to its pictures.
+    page.goto(url + "settings#art/amiga/" + GAME)
+    expect(picker.get_by_role("heading")).to_have_text("Example <Game>")
+    page.locator(f'nav [href="#art"]').click()
+    expect(picker).to_be_hidden()
 
     page.set_viewport_size({"width": 320, "height": 700})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

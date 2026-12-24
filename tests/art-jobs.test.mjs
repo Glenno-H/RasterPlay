@@ -86,7 +86,7 @@ test("shared artwork queue deduplicates files, caches catalogues and restores ma
   await restart();
   await post("start", options);
   assert.equal((await finish()).job.downloaded, 0);
-  assert.deepEqual(counts(), [1, 1]);
+  assert.deepEqual(counts(), [2, 1]);
   const target = { system: "n64", game: game.id, kind: "cover", provider: "libretro" };
   const results = await post("search", { ...target, q: "House" });
   const hit = results.items[0];
@@ -154,7 +154,7 @@ test("quota, bad images and unapproved hosts leave the library usable", async t 
     await post("start", options);
     const { job, bytes } = await finish();
     if (name === "quota") assert.equal(job.state, "failed");
-    else assert.equal(job.failed, 2);
+    else assert.equal(job.failed, 1);
     if (name === "host") assert.equal(counts()[1], 0);
     assert.equal(bytes, 0);
     assert.equal((await get("n64/summary")).artwork.matched, 0);
@@ -179,4 +179,80 @@ test("resume after a changed index stops before applying a stale offset", async 
   const { job } = await finish();
   assert.equal(job.state, "failed");
   assert.match(job.message, /Library changed/);
+});
+
+test("a chosen or uploaded picture can cover every version of a game", async t => {
+  const { get, post, request } = await fixture(t);
+  const [first, second] = (await get("n64")).items;
+  const target = { system: "n64", game: first.id, kind: "cover" };
+  const hit = (await post("search", { ...target, provider: "libretro", q: "House" })).items[0];
+  assert.deepEqual(await post("apply", { ...target, provider: "libretro", id: hit.id, versions: true }), { ok: true, games: 2 });
+  assert.deepEqual((await get("n64")).items.map(item => item.art?.cover), [digest(other), digest(other), undefined]);
+  await post("clear", { ...target, versions: true });
+  assert.equal((await get("n64/summary")).artwork.covers, 0);
+
+  const origin = (await request("artwork/status")).url.split("/api/")[0];
+  const upload = async (params, body, headers = {}) => request("artwork/upload?" + new URLSearchParams({ ...target, ...params }), {
+    method: "POST", body, headers: { origin, "X-RasterPlay": "1", "Content-Type": "image/png", ...headers } });
+  for (const [params, body, headers, code] of [
+    [{}, pixel, { origin: "https://unrelated.invalid" }, 403], [{}, pixel, { "Content-Type": "text/html" }, 403],
+    [{}, Buffer.from("<script>"), {}, 415], [{}, Buffer.alloc(2 * 1024 * 1024 + 1), {}, 413],
+    [{ kind: "../x" }, pixel, {}, 400], [{ system: "unknown" }, pixel, {}, 400], [{ game: "0".repeat(32) }, pixel, {}, 404],
+  ]) assert.equal((await upload(params, body, headers)).status, code);
+  assert.deepEqual(await (await upload({}, pixel)).json(), { ok: true, games: 1 });
+  let items = (await get("n64")).items;
+  assert.equal(items[0].art.cover, digest(pixel));
+  assert.equal(items[1].art, undefined);
+  assert.equal((await (await upload({ versions: "1" }, pixel)).json()).games, 2);
+  items = (await get("n64")).items;
+  assert.deepEqual(items.find(item => item.id === second.id).manual, ["cover"]);
+
+  // Replacing or clearing a picture frees its space once nothing uses it.
+  const bytes = async () => (await get("artwork/status")).bytes;
+  assert.equal(await bytes(), pixel.length);
+  await upload({}, other);
+  assert.equal(await bytes(), pixel.length + other.length);
+  await upload({ versions: "1" }, other);
+  assert.equal(await bytes(), other.length);
+  await post("clear", { ...target, versions: true });
+  assert.equal(await bytes(), 0);
+});
+
+test("a bulk list loads once for all systems and never holds up a search", async t => {
+  let release, passes = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { post } = await fixture(t, {
+    providers: [{ id: "bulk", name: "Big list", systems: ["n64"], kinds: ["cover"], bulk: true }],
+    catalogue: async () => { passes++; await gate; return records; },
+  });
+  const query = { system: "n64", kind: "cover", provider: "all", q: "house" };
+  assert.deepEqual(await post("search", query), { items: [], waiting: ["Big list"] });
+  assert.deepEqual((await post("search", query)).waiting, ["Big list"]);
+  release();
+  let result;
+  for (let i = 0; i < 100 && !(result = await post("search", query)).items.length; i++) await delay(10);
+  assert.equal(result.items[0].name, "House");
+  assert.equal(result.waiting, undefined);
+  assert.equal(passes, 1);
+});
+
+test("a dead image is asked for once and doesn't stop the download", async t => {
+  let asked = 0;
+  const { post, finish, get } = await fixture(t, {
+    catalogue: async () => [records[0], { ...records[0], id: digest("title"), kind: "title", url: url + ".title" }],
+    fetchImpl: async address => address === url ? (asked++, new Response("", { status: 404 })) : new Response(pixel),
+  });
+  await post("start", { ...options, kinds: ["cover", "title"] });
+  const { job } = await finish();
+  assert.equal(job.state, "completed");
+  assert.equal(asked, 1);
+  assert.equal(job.failed, 1);
+  assert.equal((await get("n64")).items[1].art.title, digest(pixel));
+});
+
+test("a catalogue for hand-picking is searched but never downloaded in bulk", async t => {
+  const { post } = await fixture(t, { providers: [{ id: "pick", name: "Pick", systems: ["n64"], kinds: ["cover"], manual: true }] });
+  await post("start", { ...options, provider: "all" }, 400);
+  await post("start", { ...options, provider: "pick" }, 400);
+  assert.equal((await post("search", { system: "n64", kind: "cover", provider: "all", q: "town" })).items.length, 1);
 });

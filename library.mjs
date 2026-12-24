@@ -65,29 +65,60 @@ export function summary({ scannedAt, durationMs, paths, system = "cpc" }) {
   };
 }
 
-// Only link a complete, unambiguous set. Preserve variant and language tags.
-function groupDisks(entries) {
-  const groups = new Map();
+const diskNumber = /\s*\(disk (\d{1,2}) of (\d{1,2})\)/i;
+// How far each pass may look past differences between the disks of a set. A
+// disk's own label, such as (Boot), comes first. Then flags for a repaired or
+// alternate copy. The crack and language must always agree.
+const diskKeys = [
+  (before, after) => before + "\0" + after,
+  (before, after) => before + after.replace(/^(?:\s*\([^()]*\))+/, ""),
+  (before, after) => {
+    const name = before + after.replace(/^(?:\s*\([^()]*\))+/, "");
+    const flags = (name.match(/\[[^\[\]]*\]/g) ?? [])
+      .filter(flag => !/^\[(?:[abfmouv]\d*(?:[ +-].*)?|data disk|docs|!)\]$/.test(flag)).sort();
+    return name.replace(/\s*\[[^\[\]]*\]/g, "") + "\0" + flags.join("");
+  },
+];
+const badDisk = /\[b\d*(?: [^\]]*)?\]/i, changedDisk = /\[[afmouv]\d*(?:[ +-][^\]]*)?\]/ig;
+
+// Only link complete sets. Exact names go first and must be unambiguous.
+// Later passes use the disks left over, choosing the cleanest copy of each.
+export function groupDisks(entries) {
+  let waiting = [];
   for (const { path, item } of entries.values()) {
     if (item.format === "hdf") continue;
-    const match = /\(disk (\d{1,2}) of (\d{1,2})\)/i.exec(path);
+    const match = diskNumber.exec(path);
     if (!match) continue;
     const number = Number(match[1]),
       count = Number(match[2]);
     if (count < 2 || count > 20 || number < 1 || number > count) continue;
-    const key = path
-      .replace(match[0], "(disk # of " + count + ")")
-      .toLowerCase();
-    if (!groups.has(key)) groups.set(key, { count, parts: [] });
-    groups.get(key).parts.push({ id: item.id, number });
+    const before = path.slice(0, match.index).toLowerCase();
+    const after = path.slice(match.index + match[0].length, -(item.format.length + 1)).toLowerCase();
+    waiting.push({ item, number, count, before, after,
+      damage: 8 * Number(badDisk.test(after + before)) + (path.match(changedDisk)?.length ?? 0) });
   }
   let grouped = 0;
-  for (const { count, parts } of groups.values()) {
-    if (parts.length !== count) continue;
-    parts.sort((a, b) => a.number - b.number);
-    if (!parts.every((p, i) => p.number === i + 1)) continue;
-    for (const { id } of parts) entries.get(id).item.set = parts;
-    grouped += count - 1;
+  for (const [pass, name] of diskKeys.entries()) {
+    const groups = new Map();
+    for (const disk of waiting) {
+      const key = disk.count + "\0" + (pass ? "" : disk.item.format + "\0") + name(disk.before, disk.after);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(disk);
+    }
+    for (const disks of groups.values()) {
+      const { count } = disks[0];
+      if (disks.length < count || (!pass && disks.length > count)) continue;
+      const best = [];
+      for (const disk of disks) {
+        const known = best[disk.number - 1];
+        if (!known || disk.damage < known.damage) best[disk.number - 1] = disk;
+      }
+      if (best.filter(Boolean).length !== count) continue;
+      const set = best.map(({ item, number }) => ({ id: item.id, number }));
+      for (const { item } of best) item.set = set;
+      grouped += count - 1;
+    }
+    waiting = waiting.filter(({ item }) => !item.set);
   }
   return entries.size - grouped;
 }

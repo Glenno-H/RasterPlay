@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { deflateRawSync } from "node:zlib";
 import { catalogue, imageHosts, matchArtwork, prepareMatches, providers } from "../art-providers.mjs";
 
 const image = (name, kind = "cover", hints = {}) => ({ id: kind + name, name, kind, ...hints });
@@ -114,4 +115,64 @@ test("matching handles TOSEC tags and discs, refuses equally plausible matches",
   assert.equal(matchArtwork([art], ["/Games/Town, The (1989)(Foo)(Disk 1 of 2).dsk.gz"]).cover, art);
   assert.equal(matchArtwork([discArt, discArt2], ["The Town (USA) (Disc 1).chd", "The Town (USA) (Disc 2).chd"]).screen, discArt);
   assert.deepEqual(matchArtwork([image("Town (USA) (Rev A)"), image("Town (USA) (Rev B)")], ["Town (USA).nes"]), {});
+});
+
+function launchboxZip(xml, name = "Metadata.xml") {
+  const header = Buffer.alloc(30);
+  header.writeUInt32LE(0x04034b50, 0);
+  header.writeUInt16LE(8, 8);
+  header.writeUInt16LE(name.length, 26);
+  return Buffer.concat([header, Buffer.from(name), deflateRawSync(Buffer.from(xml)), Buffer.from("PK next file")]);
+}
+const game = (id, name, platform, year) => `<Game><Name>${name}</Name><ReleaseYear>${year}</ReleaseYear>` +
+  `<DatabaseID>${id}</DatabaseID><Platform>${platform}</Platform></Game>`;
+const picture = (id, type, file, region = "") => `<GameImage><DatabaseID>${id}</DatabaseID><FileName>${file}</FileName>` +
+  `<Type>${type}</Type>${region && `<Region>${region}</Region>`}</GameImage>`;
+
+test("LaunchBox streams one archive for every system and matches dumps by game title", async () => {
+  const xml = "<LaunchBox>\n" + game(1, "Zoé &amp; Friends: The Movie", "Commodore Amiga", 1991) +
+    game(2, "Town II", "Amstrad CPC", 1987) + game(3, "Ignored", "Windows", 2020) +
+    picture(1, "Fanart - Box - Front", "fan.jpg") + picture(1, "Box - Front", "us.jpg", "North America") +
+    picture(1, "Box - Front", "eu.jpg", "Europe") + picture(1, "Clear Logo", "../logo.png") +
+    picture(2, "Screenshot - Gameplay", "town.png") + picture(3, "Box - Front", "no.jpg") +
+    "<GameAlternateName><AlternateName>Village 2</AlternateName><DatabaseID>2</DatabaseID></GameAlternateName></LaunchBox>";
+  const bytes = launchboxZip(xml), shared = new Map(), requested = [];
+  const fetchImpl = async (url, options) => {
+    requested.push(url);
+    assert.equal(options.redirect, "error");
+    // Split awkwardly to prove that records may straddle any boundary.
+    return new Response(new ReadableStream({ start(stream) {
+      for (let i = 0; i < bytes.length; i += 7) stream.enqueue(bytes.subarray(i, i + 7));
+      stream.close();
+    } }));
+  };
+  const amiga = await catalogue("launchbox", "amiga", { fetchImpl, systems: ["cpc", "amiga", "doom"],
+    share: (system, items) => shared.set(system, items) });
+  assert.deepEqual(requested, ["https://gamesdb.launchbox-app.com/Metadata.zip"]);
+  assert.deepEqual([...shared.keys()], ["cpc"]);
+  assert.deepEqual(amiga.map(item => item.url.split("/").at(-1)), ["us.jpg", "eu.jpg", "fan.jpg"]);
+  assert.ok(amiga.every(item => imageHosts.includes(new URL(item.url).host)));
+  const cover = name => matchArtwork(amiga, [name]).cover?.url.split("/").at(-1);
+  assert.equal(cover("Zoe & Friends - The Movie (1991)(Example)(Europe)[cr ABC][t +2](Disk 1 of 2).adf"), "eu.jpg");
+  assert.equal(cover("Zoe & Friends - The Movie (USA)[a].adf"), "us.jpg");
+  assert.equal(cover("Zoe & Friends - The Movie (1999)(Remake).adf"), undefined);
+  assert.equal(cover("Zoe & Friends (1991)(Example).adf"), undefined);
+  const cpc = prepareMatches(shared.get("cpc"));
+  assert.equal(cpc(["Town 2 (UK) (1987) [Original].dsk"], "town2").screen.name, "Town II");
+  assert.equal(cpc(["Village 2 (Thedog).dsk"], "village2").screen.name, "Town II");
+  assert.deepEqual(cpc(["Town 2 (UK) [DEMO].dsk"], "town2\0demo"), {});
+
+  for (const [bad, message] of [[launchboxZip(xml, "Other.xml"), /format has changed/],
+    [launchboxZip(xml.replace("</LaunchBox>", "")), /incomplete/], [bytes.subarray(0, 200), /./]])
+    await assert.rejects(catalogue("launchbox", "amiga", { fetchImpl: async () => new Response(bad) }), message);
+});
+
+test("Internet Archive lists CPC screenshots and drops unsafe identifiers", async () => {
+  const docs = [{ identifier: "Town_1987_Example", title: "Town (1987)(Example)(fr)[cr ABC]" },
+    { identifier: "../secret", title: "Town" }, { identifier: "list", title: ["Town"] }];
+  const entries = await catalogue("archive", "cpc", { fetchImpl: async () => Response.json({ response: { docs } }) });
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].url, "https://archive.org/services/img/Town_1987_Example");
+  assert.equal(matchArtwork(entries, ["Town (E) (Side A).dsk"]).screen, entries[0]);
+  await assert.rejects(catalogue("archive", "amiga"), /does not support/);
 });

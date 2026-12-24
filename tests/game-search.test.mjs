@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gamePage, normalizeSearch } from "../game-search.mjs";
-import { libraryApi } from "../library.mjs";
+import { groupDisks, libraryApi } from "../library.mjs";
 
 const amiga = [
   "Star Quest (Disk 1 of 2).adf",
@@ -72,12 +72,11 @@ test("global game search groups releases by system and preserves sequels and med
   assert.equal(games.systems, 3);
   assert.equal(games.files, 14);
   assert.equal(games.disks, 10);
-  assert.equal(games.games, 9);
+  assert.equal(games.games, 7);
   assert.equal(games.total, games.games);
-  assert.equal(games.items.filter(item => item.versionCount === 2).length, 2);
+  assert.equal(games.items.filter(item => item.versionCount === 2).length, 1);
   assert.ok(games.items.some(item => item.name === "Star Quest (World).nes"));
-  assert.ok(games.items.some(item => item.name === "Star Quest (Disk 1 of 3).adf"));
-  assert.ok(games.items.some(item => item.name === "Star Quest (AGA).hdf"));
+  assert.equal(games.items.find(item => item.system === "amiga").versionCount, 4);
   assert.ok(games.items.some(item => item.name === "Star Quest (The Lost City).nes"));
   assert.ok(games.items.findIndex(item => item.name === "Star Quest 2 (USA).nes") <
     games.items.findIndex(item => item.name === "Star Quest 10 (USA).nes"));
@@ -158,9 +157,9 @@ test("fuzzy titles outrank compilations and common release labels form one game"
   }));
   const result = gamePage({ q: "batamn", filter: "games", offset: 0, limit: 10 },
     [["cpc", { entries, info: { files: entries.size } }]], []);
-  assert.equal(result.total, 4);
+  assert.equal(result.total, 3);
   assert.equal(result.items[0].name, names[2]);
-  assert.equal(result.items[0].versionCount, 4);
+  assert.equal(result.items[0].versionCount, 5);
   assert.equal(result.items.at(-1).name, names[0]);
 });
 
@@ -176,7 +175,7 @@ test("a plain CPC disk wins over a tagged original and prefix hits span machines
   }];
   const libs = [
     source("cpc", ["Example (UK) (1986) [Original].dsk", "Example (UK) (1986).dsk",
-      "Example 1.dsk", "Example 2.dsk", "Example 3.dsk"]),
+      "Example 0.dsk", "Example 2.dsk", "Example 3.dsk"]),
     source("n64", ["Example Returns.z64"]),
   ];
   const page = offset => gamePage({ q: "example", filter: "games", offset, limit: 3 }, libs, []);
@@ -194,11 +193,11 @@ test("side labels stack per game while disk, file and saved-ID views stay exact"
     "signal (French) (Side B).dsk",
   ];
   await reload("cpc", [...sides, "Signal 2.dsk", "Signal (Demo).dsk",
-    "Signal (Disk 2).dsk", "Signal (Part 2).dsk", "Signal (Side Story).dsk",
+    "Signal (Part 2).dsk", "Signal (Side Story).dsk",
     "Double [cara A] (1990).dsk", "Double (F) (Face B) (1990) [Amstar & CPC].dsk"]);
   await reload("nes", ["Signal.nes"]);
   const all = await get({ q: "signal" });
-  assert.equal(all.total, 7);
+  assert.equal(all.total, 6);
   const stack = all.items.find(i => i.versionCount === 4);
   assert.equal(stack.name, sides[2]);
   const cpcPage = params => get({ system: "cpc", ...params });
@@ -214,7 +213,7 @@ test("side labels stack per game while disk, file and saved-ID views stay exact"
   const diskPage = await cpcPage({ versions: stack.id, filter: "disks" });
   assert.deepEqual(new Set(diskPage.items.map(i => i.name)), new Set([sides[0], sides[2]]));
   const files = await cpcPage({ filter: "all" });
-  assert.equal(files.total, 11);
+  assert.equal(files.total, 10);
   assert.equal(files.items.filter(i => sides.includes(i.name)).length, 4);
 });
 
@@ -235,9 +234,9 @@ test("CPC stacks include explicit trailing and numbered media, preserving other 
   const { get, reload } = await fixture(t);
   const formats = ["- Side A", "- Side B", "__Side_A", "__Side_B", "(F) - Face 1", "(F) - Face 2", "(E) - Disk 1A",
     "(E) - Disk 1B", "(Disk 1 of 2)", "(Disk 2 of 2)", "(1 de 2) #1", "(2 de 2) #2",
-    "(1 de 2)", "(2 de 2)", "(Side A)", "(Cara B)"];
+    "(1 de 2)", "(2 de 2)", "(2 de 2) !", "(Side A)", "(Cara B)", "(Disk 2)"];
   const files = formats.map(label => "Signal " + label + ".dsk");
-  const distinct = ["Signal 2", "Signal - Side Arms", "Signal (Disk 2)", "Signal (Disk 3 of 2)",
+  const distinct = ["Signal 2", "Signal - Side Arms", "Signal (Disk 3 of 2)",
     "Signal (Objects Disk)", "Signal (1 de 2) & Second Game", "Signal #3"];
   await reload("cpc", [...files, ...distinct.map(name => name + ".dsk")]);
   const library = await get({ system: "cpc" });
@@ -249,6 +248,81 @@ test("CPC stacks include explicit trailing and numbered media, preserving other 
   assert.doesNotMatch(stack.name, /Side B|Face 2|Disk 1B|Disk 2|2 de 2/);
   const disk = versions.items.find(i => i.name.includes("Disk 2 of 2"));
   const exact = await get({ system: "cpc", versions: disk.id, filter: "disks" });
-  assert.equal(exact.total, 2);
+  assert.equal(exact.total, 3);
   assert.ok(exact.items.every(i => !i.set));
+});
+
+function stacks(system, names) {
+  const entries = new Map(names.map((name, i) => {
+    const item = { id: String(i), name, format: name.split(".").at(-1), playable: true };
+    return [item.id, { path: name, item, search: normalizeSearch(name) }];
+  }));
+  if (system === "amiga") groupDisks(entries);
+  const library = [[system, { entries, info: { files: names.length } }]];
+  const page = gamePage({ q: "", filter: "games", offset: 0, limit: 100 }, library, []);
+  return { entries, items: page.items, groups: page.items.map(({ id }) =>
+    gamePage({ filter: "games", versions: id, offset: 0, limit: 100 }, library, []).items
+      .map(item => item.name.replace(/\.[^.]+$/, "")).sort()).sort((a, b) => a[0] < b[0] ? -1 : 1) };
+}
+const cpcStacks = names => stacks("cpc", names.map(name => name + ".dsk")).groups;
+
+test("a tag shared by several games is a release label, a tag on one game is its subtitle", () => {
+  const groups = cpcStacks(["Alpha", "Alpha (Thedog)", "Beta (Thedog)", "Gamma (Thedog)", "Gamma",
+    "Alpha (The Lost City)", "Alpha_TheDog", "Beta (Lenguaje)", "Alpha (Lenguaje)", "Gamma (Lenguaje)"]);
+  assert.deepEqual(groups, [["Alpha", "Alpha (Thedog)", "Alpha_TheDog"], ["Alpha (Lenguaje)"],
+    ["Alpha (The Lost City)"], ["Beta (Lenguaje)"], ["Beta (Thedog)"], ["Gamma", "Gamma (Thedog)"], ["Gamma (Lenguaje)"]]);
+});
+
+test("spelling, numerals and archive naming styles join one game but sequels stay apart", () => {
+  assert.equal(cpcStacks(["Gauntlet II (UK)", "Gauntlet 2", "Gauntlet_2__(2014-02-01)__FRENCH__CNGSOFT",
+    "Gauntlet #2 (Ocean) (1987)", "Gauntlet II(2)"]).length, 1);
+  assert.equal(cpcStacks(["Ghosts'n Goblins", "Ghosts 'N' Goblins (UK)", "Ghosts and Goblins", "Ghosts & Goblins"]).length, 1);
+  assert.equal(cpcStacks(["Pac-Man", "Pac Man (UK)", "Pacman [Original]"]).length, 1);
+  assert.equal(cpcStacks(["Last V8, The", "The Last V8 (1985)_Tom&Jerry"]).length, 1);
+  assert.equal(cpcStacks(["Turbo", "Turbo 2", "Turbo_4", "Turbo +"]).length, 4);
+  assert.deepEqual(cpcStacks(["Barbarian", "Barbarian 1 (UK)", "Barbarian 2", "Raster Demo", "Raster Demo 1", "Raster Demo 2", "Solo", "Solo 1"]),
+    [["Barbarian", "Barbarian 1 (UK)"], ["Barbarian 2"], ["Raster Demo"], ["Raster Demo 1"], ["Raster Demo 2"], ["Solo"], ["Solo 1"]]);
+});
+
+test("demos, magazine listings and named series are different programs with the same title", () => {
+  assert.equal(cpcStacks(["Batman Forever (UK) (1995)", "Batman Forever (S) (1997) [DEMO]"]).length, 2);
+  assert.equal(cpcStacks(["Eternal (UK) (1995) [DEMO]", "Eternal (Side A)"]).length, 1);
+  assert.equal(cpcStacks(["Circle (UK) (1984) [Popular Computing Weekly]", "Circle (UK) (1990) [Amstrad Computer User]"]).length, 2);
+  // Only the magazines that share a year stay together.
+  assert.equal(cpcStacks(["Snake (F) (1985) [Hebdogiciel]", "Snake (UK) (1985) [Your Computer]", "Snake (S) (1991) [MegaOcio]"]).length, 2);
+  assert.equal(cpcStacks(["Metro (UK) (1984) [Amstrad Action]", "Metro (English)"]).length, 1);
+  assert.equal(cpcStacks(["Diablo", "Rehenes", "Duende", "Torreon"].map(name => "Alea (" + name + ") (1988)")).length, 4);
+});
+
+test("Amiga releases stack, and Play gets a full disk set before a stray disk", () => {
+  const names = ["(AGA)[cr FLT](Disk 1 of 2)(Boot)", "(AGA)[cr FLT](Disk 2 of 2)(1)", "[cr PDX](Disk 1 of 2)",
+    "[cr PDX](Disk 2 of 2)[a]", "[cr PDX](Disk 2 of 2)[b]", "(De)[v Lamer](Disk 1 of 2)", "[cr SKR](Disk 2 of 3)[a]", "(Save Disk)"]
+    .map(tags => "Star Quest v1.2 (1993)(Example)" + tags + ".adf");
+  const { entries, items, groups } = stacks("amiga", [...names, "Star Quest (demo) (1993)(Example).adf",
+    "Star Quest (Example, 1993, Amiga).adf", "Star Quest + (1994)(Example).adf"]);
+  assert.equal(items.length, 3);
+  assert.deepEqual(groups.map(group => group.length).sort(), [1, 1, 7]);
+  assert.deepEqual(entries.get("0").item.set.map(disk => disk.id), ["0", "1"]);
+  // The alternate copy completes the set. The bad dump and other cracks don't.
+  assert.deepEqual(entries.get("2").item.set.map(disk => disk.id), ["2", "3"]);
+  assert.equal(entries.get("4").item.set, undefined);
+  assert.equal(entries.get("6").item.set, undefined);
+  assert.equal(items.find(item => item.versionCount === 7).id, "2");
+});
+
+test("Amiga games from different publishers years apart keep their own cards", () => {
+  const { groups } = stacks("amiga", ["(1987)(Argus Press)", "(1990)(Grandslam)[cr QTX]", "(1990)(Grandslam)",
+    "(1991)(Grandslam Software)(De)", "(1992)(Budget - Grandslam)"].map(tags => "Hunt, The " + tags + ".adf"));
+  assert.deepEqual(groups.map(group => group.length), [1, 4]);
+});
+
+test("a stack borrows artwork from its other versions without changing what Play starts", () => {
+  const entries = new Map(["Example (Side A).dsk", "Example (Side B).dsk"].map((name, i) => [String(i), {
+    item: { id: String(i), name, format: "dsk", playable: true, ...(i && { art: { cover: "cover" } }) }, search: normalizeSearch(name) }]));
+  const libraries = [["cpc", { entries, info: { files: 2 } }]];
+  const [card] = gamePage({ q: "", filter: "games", offset: 0, limit: 5 }, libraries, []).items;
+  assert.equal(card.id, "0");
+  assert.deepEqual(card.art, { cover: "cover" });
+  assert.equal(gamePage({ filter: "games", versions: "0", offset: 0, limit: 5 }, libraries, []).items[0].art, undefined);
+  assert.equal(entries.get("0").item.art, undefined);
 });

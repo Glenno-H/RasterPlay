@@ -1,3 +1,6 @@
+import { describeRelease, normalizeSearch, releaseLabels, settleTitles } from "./titles.mjs";
+export { normalizeSearch };
+
 const validId = /^[a-f0-9]{32}$/;
 const filters = new Set(["games", "disks", "all"]);
 const collator = new Intl.Collator("en", { numeric: true });
@@ -31,100 +34,6 @@ export function gameQuery(params, readers) {
   return { system, q: normalizeSearch(q), filter, limit, offset, ids, order, versions, collection, facets };
 }
 
-export function normalizeSearch(text) {
-  return text.normalize("NFKD").toLowerCase()
-    .replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-}
-
-const releaseYear = /^(?:19|20)[\dx]{2}(?:-\d{2}){0,2}$/i;
-const region = /^(?:world|usa|europe|japan|asia|australia|brazil|canada|china|france|germany|italy|korea|netherlands|russia|spain|sweden|taiwan|uk|united kingdom|united states|[ujefgis])$/i;
-const languages = /^(?:en|fr|de|it|es|ja|pt|nl|sv|da|fi|no|pl|ru|ko|zh|he|ar|cs|hu|tr|english|french|german|italian|spanish|japanese)$/i;
-const releaseVersion = /^(?:rev(?:ision)?[ ._-]*[a-z\d.]+|v\d+(?:\.[\da-z]+)*)$/i;
-const dumpCode = /^(?:a|b|cr|f|h|o|p|t|tr|u)\d*(?: .+)?$/i;
-const modifiedDump = /^(?:(?:cracked|trained|hacked)(?: by .+)?|trainer|alt(?:ernat(?:e|ive))?(?: \d+)?|bugs?)$/i;
-const releaseNote = /^(?:original|retail(?: version)?|(?:[a-z]+ )+release|(?:uk|usa|us|europe|japan|spain|france|germany|italy) retail(?: version)?|\d{2,4}k|cngsoft|cp\/?m)$/i;
-const cpcRelease = /^(?:version (?:basic [0-9.]+|6128|464)|crack(?:ponx)?|gaps|kinoyhufo|nich|xor|cpc)$/i;
-const mediaPart = /^(?:disk|disc|side|part|face|cara|lado|seite)\b/i;
-// Only explicit media tags are stackable. Leave untagged numbers, parts,
-// subtitles and incomplete Amiga sets in the title.
-const sideTag = /^(?:side|face|cara|lado|seite)[ _-]+([a-d]|[1-4])(?: of [2-4])?$/i;
-const cpcSource = /^(?:utilitaire|amstar & cpc|pc amstrad international)$/i;
-const distinctEdition = /^(?:demo|prototype|sample|beta|alpha|aga|ocs|ecs|cd32|cdtv)\b/i;
-
-// CPC disks remain independently launchable, even in a stack. Only interpret
-// numbered disks with a total or an explicit side, never a lone sequel number.
-function cpcMedia(stem) {
-  return stem
-    .replace(/_+((?:side|face|cara|lado|seite)_[a-d1-4])$/i, " ($1)")
-    .replace(/\s+-\s+((?:side|face|cara|lado|seite)\s+[a-d1-4]|dis[ck]\s+\d{1,2}(?:[ab]| of \d{1,2}))$/i, " ($1)")
-    .replace(/\((\d{1,2}) de (\d{1,2})\)(?:\s*#([12]))?$/i,
-      (_, n, total, side) => "(Disk " + n + " of " + total + ")" + (side ? " (Side " + side + ")" : ""));
-}
-
-function normalizedTitle(label, fallback) {
-  const title = label.trim().replace(/^(.+),\s*(the|a|an)$/i, "$2 $1");
-  return normalizeSearch(title) || fallback;
-}
-
-function describe(item, system) {
-  const stem = item.name.slice(0, -(item.format.length + 1)).trim();
-  // TOSEC commonly puts a publisher directly after the release year.
-  const source = system === "cpc" ? cpcMedia(stem) : stem;
-  const labeled = source.replace(/\((?:19|20)[\dx]{2}(?:-\d{2}){0,2}\)\(([^()]+)\)/i,
-    (matched, publisher) => mediaPart.test(publisher) || distinctEdition.test(publisher) ? matched : "");
-  let preference = 0, side = "", disk = "";
-  const label = labeled.replace(/\(([^()]+)\)|\[([^\[\]]+)\]/g, (matched, parens, brackets) => {
-    const tag = (parens ?? brackets).trim();
-    const face = sideTag.exec(tag);
-    if (face && !side) {
-      side = face[1].toLowerCase();
-      return " ";
-    }
-    if (system === "cpc") {
-      if (brackets && cpcSource.test(tag)) return "";
-      const part = /^dis[ck]\s+(\d{1,2})(?: of (\d{1,2})|([ab]))$/i.exec(tag);
-      if (part && !disk && Number(part[1]) > 0) {
-        const [, n, total, letter] = part;
-        if (total && (Number(total) < 2 || Number(n) > Number(total))) return matched;
-        if (letter && side) return matched;
-        disk = " disk " + n + (total ? " of " + total : "");
-        if (letter) side = letter.toLowerCase();
-        if (Number(n) > 1) preference -= 512;
-        return " ";
-      }
-    }
-    if (releaseYear.test(tag) || releaseVersion.test(tag)) return "";
-    if (tag === "!" || /^original$/i.test(tag)) {
-      // Many CPC original dumps have unsupported track layouts. Keep them
-      // available in Versions, but favour a regular disk for one-click play.
-      preference += system === "cpc" && tag !== "!" ? -128 : 4;
-      return "";
-    }
-    if ((brackets && dumpCode.test(tag)) || modifiedDump.test(tag)) {
-      preference -= 16;
-      return "";
-    }
-    if (releaseNote.test(tag) || (system === "cpc" && cpcRelease.test(tag))) return "";
-    const values = tag.split(/\s*,\s*/);
-    if (values.every(value => region.test(value) || languages.test(value))) {
-      if (/\bworld\b/i.test(tag)) preference += 3;
-      else if (/\b(?:usa|europe|english|uk)\b/i.test(tag)) preference += 2;
-      return "";
-    }
-    return matched;
-  });
-  const fallback = normalizeSearch(stem) || item.name;
-  const baseTitle = normalizedTitle(label, fallback);
-  const diskTitle = baseTitle + disk + (side ? " side " + side : "");
-  const title = item.set
-    ? normalizedTitle(label.replace(/\(disk \d{1,2} of \d{1,2}\)/i, ""), fallback)
-    : baseTitle;
-  // Even a cover on side B shouldn't make it the default boot disk.
-  if (side && side !== "a" && side !== "1") preference -= 256;
-  return { diskTitle, title, preference, compilation: /&/.test(label),
-    mediaPart: !!disk || !!side || /[([](?:disk|disc|side)[ _]+|\b(?:disk|disc|side)[ _]+[a-z\d]$|#\d/i.test(label) };
-}
-
 function addGroup(groups, title, row) {
   const known = groups.get(title);
   if (known) known.push(row);
@@ -135,15 +44,20 @@ function indexed(system, library) {
   const known = indexes.get(library);
   if (known) return known;
   const byId = new Map(), games = new Map(), disks = new Map(), all = new Map();
-  for (const { item, search } of library.entries.values()) {
-    const row = { item, search, system, ...describe(item, system) };
+  const items = [...library.entries.values()].map(entry => entry.item);
+  const labels = releaseLabels(items, system);
+  const rows = [...library.entries.values()].map(({ item, search }) =>
+    ({ item, search, system, ...describeRelease(item, system, labels) }));
+  settleTitles(rows);
+  for (const row of rows) {
+    const { item } = row;
     row.words = row.title.split(" ");
     row.diskWords = row.diskTitle === row.title ? row.words : row.diskTitle.split(" ");
     byId.set(item.id, row);
-    addGroup(all, row.diskTitle, row);
+    addGroup(all, row.diskKey, row);
     if (!item.playable) continue;
-    addGroup(disks, row.diskTitle, row);
-    if (!item.set || item.set[0].id === item.id) addGroup(games, row.title, row);
+    addGroup(disks, row.diskKey, row);
+    if (!item.set || item.set[0].id === item.id) addGroup(games, row.key, row);
   }
   const index = { byId, games, disks, all, sorted: new Map(), system, info: library.info };
   indexes.set(library, index);
@@ -219,6 +133,15 @@ function makeItem(row, versionCount) {
   return { ...row.item, system: row.system, versionCount };
 }
 
+// Another version's picture is better than a blank card. Versions still shows
+// what each file has of its own.
+function makeCard(row, rows) {
+  const card = makeItem(row, rows.length);
+  if (rows.length < 2) return card;
+  const art = Object.assign({}, ...rows.toSorted(compareRelease).reverse().map(({ item }) => item.art), row.item.art);
+  return Object.keys(art).length ? { ...card, art } : card;
+}
+
 // Discovery uses the same release grouping and representatives as the shelf.
 export function* discoveryEntries(system, library) {
   const index = indexed(system, library);
@@ -228,7 +151,14 @@ export function* discoveryEntries(system, library) {
 }
 
 export function discoveryTitle(system, library, id) {
-  return indexed(system, library).byId.get(id)?.title;
+  return indexed(system, library).byId.get(id)?.key;
+}
+
+// Every indexed file of the game that this file belongs to.
+export function versionIds(system, library, id) {
+  const { byId } = indexed(system, library);
+  const key = byId.get(id)?.key;
+  return key === undefined ? [] : [...byId.values()].filter(row => row.key === key).map(row => row.item.id);
 }
 
 function compareTitle(a, b) {
@@ -242,10 +172,11 @@ function compareTitle(a, b) {
 function sortedGroups(index, filter) {
   if (!index.sorted.has(filter)) {
     const groups = [];
-    for (const [title, rows] of index[filter]) {
+    for (const rows of index[filter].values()) {
       if (filter === "all") {
-        for (const row of rows) groups.push({ title, system: index.system, row });
+        for (const row of rows) groups.push({ title: row.diskTitle, system: index.system, row });
       } else {
+        const title = filter === "games" ? rows[0].title : rows[0].diskTitle;
         groups.push({ title, system: index.system, rows });
       }
     }
@@ -279,7 +210,7 @@ function defaultPage(page, query, indexes) {
       for (const row of group.rows) {
         if (compareRelease(row, best) < 0) best = row;
       }
-      page.items.push(makeItem(best, group.rows.length));
+      page.items.push(makeCard(best, group.rows));
     }
   }
   return page;
@@ -307,8 +238,8 @@ export function gamePage(query, libraries, unavailable) {
       const row = index.byId.get(versions);
       if (!row) continue;
       const releases = (filter === "games"
-        ? index.games.get(row.title)
-        : index.disks.get(row.diskTitle))?.filter(matches);
+        ? index.games.get(row.key)
+        : index.disks.get(row.diskKey))?.filter(matches);
       if (releases) {
         page.total = releases.length;
         page.items = [...releases].sort(compareRelease).slice(offset, offset + limit)
@@ -323,8 +254,8 @@ export function gamePage(query, libraries, unavailable) {
 
   const ranking = [];
   const score = scorer(q, ids ? "all" : filter);
-  const record = (row, title, rank, count) => {
-    ranking.push({ row, title, system: row.system, rank, count });
+  const record = (row, title, rank, rows) => {
+    ranking.push({ row, title, system: row.system, rank, rows });
   };
   if (ids) {
     for (const id of ids) {
@@ -332,18 +263,18 @@ export function gamePage(query, libraries, unavailable) {
         const row = index.byId.get(id);
         if (!row || !matches(row)) continue;
         const rank = score(row);
-        if (rank >= 0) record(row, row.diskTitle, rank, 1);
+        if (rank >= 0) record(row, row.diskTitle, rank, [row]);
         break;
       }
     }
   } else {
     for (const index of indexes) {
-      for (const [title, entries] of index[filter]) {
+      for (const entries of index[filter].values()) {
         const group = restricted ? entries.filter(matches) : entries;
         if (filter === "all") {
           for (const row of group) {
             const rank = score(row);
-            if (rank >= 0) record(row, title, rank, 1);
+            if (rank >= 0) record(row, row.diskTitle, rank, [row]);
           }
           continue;
         }
@@ -356,7 +287,7 @@ export function gamePage(query, libraries, unavailable) {
             bestRank = rank;
           }
         }
-        if (best) record(best, title, bestRank, group.length);
+        if (best) record(best, filter === "games" ? best.title : best.diskTitle, bestRank, group);
       }
     }
   }
@@ -381,6 +312,6 @@ export function gamePage(query, libraries, unavailable) {
     }
   }
   page.total = ranking.length;
-  page.items = ranking.slice(offset, offset + limit).map(({ row, count }) => makeItem(row, count));
+  page.items = ranking.slice(offset, offset + limit).map(({ row, rows }) => makeCard(row, rows));
   return page;
 }
