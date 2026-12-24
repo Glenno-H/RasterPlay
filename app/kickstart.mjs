@@ -1,6 +1,8 @@
 // User-supplied Amiga firmware. Nothing here ships or uploads a Kickstart ROM.
 // Identity is the size plus SHA-1 of a known, uncompressed Commodore dump.
 // The ROM library is browser-wide; each player's selection lives in preferences.
+import { isZip, zipEntries, zipRead } from "./zip.mjs";
+
 const digest = (bytes) =>
   Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join(
     "",
@@ -178,8 +180,98 @@ export async function validateKickstart(input) {
   throw Error(
     supported
       ? "This is not a recognised Kickstart ROM. Use an unmodified, unencrypted Commodore dump supported by RasterPlay."
-      : "Choose an uncompressed 256 KiB or 512 KiB Kickstart ROM. Archives and encrypted Amiga Forever images are not supported.",
+      : "Choose a 256 KiB or 512 KiB Kickstart ROM, or a ZIP that contains one.",
   );
+}
+
+// Amiga Forever puts this header on a ROM and combines the rest with rom.key.
+const encryptedHeader = new TextEncoder().encode("AMIROMTYPE1");
+const romSizes = new Set(KICKSTARTS.map((rom) => rom.size));
+const possibleRom = (size) =>
+  romSizes.has(size) || romSizes.has(size - encryptedHeader.length);
+const maxKey = 64 * 1024;
+const possibleKey = (name, size) =>
+  /(?:^|[\\/])[^\\/]*\.key$/i.test(name) && size > 0 && size <= maxKey;
+const maxZip = 32 * 1024 * 1024;
+
+function decrypt(bytes, key) {
+  const rom = bytes.slice(encryptedHeader.length);
+  for (let i = 0; i < rom.length; i++) rom[i] ^= key[i % key.length];
+  return rom;
+}
+
+// Find every known ROM in the chosen files, folders and ZIPs. Files are read
+// one at a time, and only when their size could match. Nothing is stored here.
+export async function findKickstarts(files, progress = () => {}) {
+  const found = new Map(), keys = [], locked = [], unknown = [], unreadable = [];
+  async function check(name, bytes) {
+    if (encryptedHeader.every((byte, i) => bytes[i] === byte)) {
+      locked.push({ name, bytes });
+      return;
+    }
+    const rom = await identifyKickstart(bytes);
+    if (!rom) unknown.push(name);
+    else if (!found.has(rom.id)) found.set(rom.id, { rom, bytes });
+  }
+  const list = [...files];
+  for (const [index, file] of list.entries()) {
+    progress(index, list.length);
+    const name = file.webkitRelativePath || file.name;
+    const zipped = /\.zip$/i.test(name) && file.size <= maxZip;
+    if (!zipped && !possibleRom(file.size) && !possibleKey(name, file.size)) continue;
+    let bytes;
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch {
+      unreadable.push(name);
+      continue;
+    }
+    if (!zipped) {
+      if (possibleRom(bytes.length)) await check(name, bytes);
+      else keys.push(bytes);
+      continue;
+    }
+    try {
+      if (!isZip(bytes)) throw Error("Not a ZIP archive");
+      for (const entry of zipEntries(bytes)) {
+        const key = possibleKey(entry.name, entry.size);
+        if (!key && !possibleRom(entry.size)) continue;
+        const data = await zipRead(bytes, entry, entry.size);
+        if (key) keys.push(data);
+        else await check(name + " › " + entry.name, data);
+      }
+    } catch (error) {
+      // A missing digest would fail for every file, so don't blame this one.
+      if (error?.message === "This browser cannot verify Kickstart ROMs.") throw error;
+      unreadable.push(name);
+    }
+  }
+  const needKey = [];
+  for (const { name, bytes } of locked) {
+    let match;
+    for (const key of keys) {
+      const plain = decrypt(bytes, key);
+      const rom = await identifyKickstart(plain);
+      if (rom) {
+        match = { rom, bytes: plain };
+        break;
+      }
+    }
+    if (!match) (keys.length ? unknown : needKey).push(name);
+    else if (!found.has(match.rom.id)) found.set(match.rom.id, match);
+  }
+  return { found: [...found.values()], needKey, unknown, unreadable };
+}
+
+// Say why a search found nothing.
+export function kickstartSearchError({ needKey, unknown, unreadable }) {
+  if (needKey.length)
+    return "This is an encrypted Amiga Forever ROM. Choose its rom.key file at the same time, or add the whole folder.";
+  if (unknown.length)
+    return "This is not a recognised Kickstart ROM. Use an unmodified Commodore dump supported by RasterPlay.";
+  if (unreadable.length)
+    return "This file could not be read. If it is a ZIP, unpack it and choose the ROM inside.";
+  return "No Kickstart ROM found. Choose a 256 KiB or 512 KiB ROM, a ZIP that contains one, or an Amiga Forever ROM with its rom.key.";
 }
 
 export async function validateLegacyA500(input) {
@@ -245,6 +337,39 @@ function openStore() {
       reject(storageError());
     };
   });
+}
+
+// A server can keep the ROMs too, so every device shares them. These calls
+// only run when a page needs a Kickstart, never when this module loads.
+async function serverKickstarts() {
+  try {
+    const response = await fetch("/api/kickstarts", {
+      signal: AbortSignal.timeout(6000),
+    });
+    const data = response.ok ? await response.json() : null;
+    return {
+      enabled: data?.enabled === true,
+      roms: (data?.roms ?? []).filter(({ id }) => kickstartById(id)),
+    };
+  } catch {
+    return { enabled: false, roms: [] };
+  }
+}
+
+async function serverRequest(path, options) {
+  let response, data;
+  try {
+    response = await fetch("/api/kickstarts/" + path, {
+      method: "POST",
+      signal: AbortSignal.timeout(30000),
+      ...options,
+    });
+    data = await response.json();
+  } catch {}
+  if (!response?.ok)
+    throw Error(
+      data?.error || "The RasterPlay server could not be reached. Try again.",
+    );
 }
 
 const requestDone = (request) =>
@@ -315,15 +440,41 @@ async function addValidatedKickstart(bytes, rom) {
   return rom;
 }
 
+const upload = (bytes) =>
+  serverRequest("add", {
+    headers: { "Content-Type": "application/octet-stream" },
+    body: bytes,
+  });
+
+const forgetLocal = (id) =>
+  updateStore((store) => store.delete(id)).catch(() => {});
+
 export async function addKickstart(input) {
   const bytes = bytesOf(input);
   const rom = await validateKickstart(bytes);
+  if ((await serverKickstarts()).enabled) {
+    await upload(bytes);
+    return rom;
+  }
   return withStorageLock(() => addValidatedKickstart(bytes, rom));
 }
 
 export async function replaceKickstart(input, oldId) {
   const bytes = bytesOf(input);
   const rom = await validateKickstart(bytes);
+  if ((await serverKickstarts()).enabled) {
+    await upload(bytes);
+    if (oldId && oldId !== rom.id) {
+      if (!(await updateKickstartReferences(oldId, rom.id)))
+        throw Error(
+          "The new ROM was added, but the players’ Kickstart selections could not be updated. The old ROM was kept.",
+        );
+      await serverRequest("remove/" + oldId);
+    }
+    // The server has a good copy, so drop an old or damaged one kept here.
+    if (oldId) await forgetLocal(oldId);
+    return rom;
+  }
   return withStorageLock(async () => {
     if (!oldId || oldId === rom.id) {
       await addValidatedKickstart(bytes, rom);
@@ -378,10 +529,19 @@ export async function replaceKickstart(input, oldId) {
 }
 
 export async function removeKickstart(id) {
+  if ((await serverKickstarts()).roms.some((rom) => rom.id === id)) {
+    await serverRequest("remove/" + id);
+    await forgetLocal(id);
+    if (!(await updateKickstartReferences(id, "auto")))
+      throw Error(
+        "The ROM was removed, but the players’ Kickstart selections could not be updated. Choose Automatic in Settings.",
+      );
+    return;
+  }
   return withStorageLock(async () => {
     const previous = await readRecord(id);
     await updateStore((store) => store.delete(id));
-    if (!updateKickstartReferencesUnlocked(id, "aros")) {
+    if (!updateKickstartReferencesUnlocked(id, "auto")) {
       let restored = true;
       try {
         await restoreRecord(previous);
@@ -397,11 +557,47 @@ export async function removeKickstart(id) {
   });
 }
 
+// The ids that could start a game: this browser's own and the server's.
+export async function availableKickstarts() {
+  const local = async () => {
+    const db = await openStore();
+    try {
+      return await requestDone(
+        db.transaction(storeName).objectStore(storeName).getAllKeys(),
+      );
+    } finally {
+      db.close();
+    }
+  };
+  const [stored, server] = await Promise.all([
+    local().catch(() => []),
+    serverKickstarts(),
+  ]);
+  return new Set([...stored, ...server.roms.map(({ id }) => id)]);
+}
+
 export async function getKickstart(id) {
+  try {
+    return await getLocalKickstart(id);
+  } catch (error) {
+    let bytes;
+    try {
+      const response = await fetch("/api/kickstarts/" + id, {
+        signal: AbortSignal.timeout(15000),
+      });
+      if (response.ok) bytes = new Uint8Array(await response.arrayBuffer());
+    } catch {}
+    const rom = bytes && (await identifyKickstart(bytes));
+    if (rom?.id !== id) throw error;
+    return { ...rom, bytes };
+  }
+}
+
+async function getLocalKickstart(id) {
   const record = await readRecord(id);
   if (!record)
     throw Error(
-      "The selected Kickstart is no longer in this browser’s library. Add it again or choose AROS in Settings.",
+      "The selected Kickstart is no longer in the library. Add it again or choose Automatic in Settings.",
     );
   const bytes = bytesOf(record.bytes);
   let rom;
@@ -424,14 +620,21 @@ export async function getKickstart(id) {
 }
 
 export async function listKickstarts() {
-  const db = await openStore();
-  let records;
+  const server = await serverKickstarts();
+  const shared = new Map(server.roms.map((rom) => [rom.id, rom]));
+  let records = [];
   try {
-    records = await requestDone(
-      db.transaction(storeName).objectStore(storeName).getAll(),
-    );
-  } finally {
-    db.close();
+    const db = await openStore();
+    try {
+      records = await requestDone(
+        db.transaction(storeName).objectStore(storeName).getAll(),
+      );
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    // The server's ROMs work without this browser's storage.
+    if (!server.enabled) throw error;
   }
   const roms = [];
   const damaged = [];
@@ -443,10 +646,11 @@ export async function listKickstarts() {
       roms.push({
         ...rom,
         bytes,
+        shared: shared.delete(rom.id),
         addedAt: Number.isFinite(record.addedAt) ? record.addedAt : 0,
       });
     } catch {
-      if (typeof record?.id === "string" && record.id)
+      if (typeof record?.id === "string" && record.id && !shared.has(record.id))
         damaged.push({
           id: record.id,
           filename:
@@ -454,8 +658,10 @@ export async function listKickstarts() {
         });
     }
   }
+  for (const { id, addedAt } of shared.values())
+    roms.push({ ...kickstartById(id), shared: true, addedAt });
   roms.sort((a, b) => a.addedAt - b.addedAt || a.name.localeCompare(b.name));
-  return { roms, damaged };
+  return { roms, damaged, enabled: server.enabled };
 }
 
 // Replacement and removal affect every player sharing the browser library.

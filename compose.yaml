@@ -11,6 +11,8 @@ services:
       REPLAY_LIBRARY_ROOT: /games
       REPLAY_LIBRARY_STATE: /data/library
       REPLAY_ART_DIR: /data/artwork
+      # Set to /data/kickstarts to share your Amiga ROMs with every device.
+      REPLAY_KICKSTART_DIR: ${RASTERPLAY_KICKSTART_DIR:-}
       REPLAY_SETUP_INSTALL: ${RASTERPLAY_SETUP_INSTALL:-0}
       REPLAY_APP_VERSION: ${RASTERPLAY_APP_VERSION:-}
       REPLAY_SETUP_DEMO: ${RASTERPLAY_SETUP_DEMO:-0}

@@ -6,14 +6,19 @@ import {
   getPreferences,
   amigaProfile,
   amigaFirmwareChoice,
+  automaticKickstarts,
   cpcProfile,
 } from "./preferences.mjs";
 import { arcadeStem, inspectArcade, looksLikeArcade, ARCADE_MAX_BYTES } from "./arcade.mjs";
 import { emulatorSystems, validRom, indexedFormats } from "./systems.mjs";
 import { isZip, zipSingle } from "./zip.mjs";
 import {
+  availableKickstarts,
+  findKickstarts,
   getKickstart,
   kickstartLabel,
+  kickstartSearchError,
+  legacyA500,
   validateLegacyA500,
 } from "./kickstart.mjs";
 
@@ -101,9 +106,20 @@ async function resolveAmigaFirmware(game, preferences) {
   }
   const selected = amigaFirmwareChoice(game.item, preferences);
   if (selected === "aros") return { source: "aros" };
-  const stored = await getKickstart(selected);
-  const { bytes, ...kickstart } = stored;
-  return { rom: bytes, kickstart, source: "library" };
+  const use = async (choice) => {
+    const { bytes, ...kickstart } = await getKickstart(choice);
+    return { rom: bytes, kickstart, source: "library" };
+  };
+  if (selected !== "auto") return use(selected);
+  const available = await availableKickstarts();
+  for (const choice of automaticKickstarts(game.item, preferences)) {
+    if (!available.has(choice)) continue;
+    // A damaged copy shouldn't stop the game when another firmware can run it.
+    try {
+      return { ...await use(choice), automatic: true };
+    } catch {}
+  }
+  return { source: "aros", automatic: true };
 }
 
 function launchFailure(version, message) {
@@ -180,9 +196,9 @@ async function launch(game) {
       "Amiga compatibility · " + status.join(" · ");
     id("profile").textContent = selectedFirmware
       ? profile.firmwareSource === "library"
-        ? "Using your saved " +
+        ? (firmware.automatic ? "RasterPlay chose " : "Using ") +
           kickstartLabel(selectedFirmware) +
-          ". Kickstarts stay in this browser."
+          " from your Kickstart library. Change it in Settings."
         : "Using your one-game " +
           kickstartLabel(selectedFirmware) +
           ". Restart keeps it until you go Back."
@@ -296,11 +312,14 @@ id("aros").onclick = () =>
 id("rom").onchange = async (event) => {
   const game = current;
   const version = launchVersion;
-  const file = event.target.files[0];
+  const files = [...event.target.files];
   event.target.value = "";
-  if (!file || !game || id("compatibility").hidden) return;
+  if (!files.length || !game || id("compatibility").hidden) return;
   try {
-    const rom = new Uint8Array(await file.arrayBuffer());
+    const search = await findKickstarts(files);
+    if (!search.found.length) throw Error(kickstartSearchError(search));
+    const { bytes: rom } =
+      search.found.find((item) => item.rom.id === legacyA500.id) ?? search.found[0];
     const kickstart = await validateLegacyA500(rom);
     if (version !== launchVersion || game !== current) return;
     launch({
@@ -313,7 +332,7 @@ id("rom").onchange = async (event) => {
     if (version !== launchVersion || game !== current) return;
     id("rom-error").textContent =
       (error?.message ||
-        "Choose an uncompressed 256 KiB Kickstart 1.3 revision 34.005 ROM.") +
+        "Choose a 256 KiB Kickstart 1.3 revision 34.005 ROM.") +
       " The current game is still running.";
     id("rom-error").hidden = false;
   }

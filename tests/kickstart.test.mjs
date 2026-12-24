@@ -5,6 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   KICKSTARTS,
+  findKickstarts,
+  kickstartSearchError,
   legacyA500,
   identifyKickstart,
   validateKickstart,
@@ -90,6 +92,7 @@ const {
   getPreferences,
   savePreferences,
   amigaFirmwareChoice,
+  automaticKickstarts,
   amigaProfile,
   amigaGameName,
 } = preferences;
@@ -140,7 +143,7 @@ test("validates global and per-game firmware and curated option scopes", () => {
       },
     },
   });
-  assert.equal(bad.amigaKickstart, "aros");
+  assert.equal(bad.amigaKickstart, "auto");
   assert.equal(bad.amigaCpuCompatibility, "memory");
   assert.equal(bad.overrides[id].kickstart, undefined);
   assert.equal(bad.overrides[id].amigaCollision, undefined);
@@ -292,4 +295,160 @@ test("cross-player reference updates retain unrelated preferences", async () => 
   assert.equal(second.view, "shelf");
   assert.equal(await updateKickstartReferences(oldId, "aros"), true);
   assert.equal(JSON.parse(prefsData.get("replay.preferences.v1")).amigaKickstart, newId);
+});
+// Stored entries are enough here; deflate is covered by the ZIP reader tests.
+function storedZip(entries) {
+  const parts = [], directory = [];
+  let offset = 0;
+  for (const [name, data] of entries) {
+    const title = encoder.encode(name);
+    const local = Buffer.alloc(30), central = Buffer.alloc(46);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(title.length, 26);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(title.length, 28);
+    central.writeUInt32LE(offset, 42);
+    parts.push(local, title, data);
+    directory.push(central, title);
+    offset += 30 + title.length + data.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...parts, ...directory, end]));
+}
+const key = Uint8Array.from({ length: 2069 }, (_, i) => (i * 7 + 13) & 255);
+const amigaForever = (rom) =>
+  Buffer.concat([encoder.encode("AMIROMTYPE1"), synthetic(rom).map((byte, i) => byte ^ key[i % key.length])]);
+const ids = (search) => search.found.map(({ rom }) => rom.id);
+
+test("a folder adds plain, zipped and Amiga Forever ROMs once each and skips the rest", async () => {
+  const [a, b, c, d] = KICKSTARTS;
+  const large = new File([], "games/huge.adf");
+  Object.defineProperty(large, "size", { value: 901120 });
+  large.arrayBuffer = () => assert.fail("Read a file that cannot be a ROM");
+  const progress = [];
+  const search = await findKickstarts([
+    large,
+    new File([synthetic(a)], "kick.rom"),
+    new File([synthetic(a)], "copy of kick.bin"),
+    new File([storedZip([["docs/readme.txt", encoder.encode("hi")], ["b.rom", synthetic(b)], ["c.rom", synthetic(c)]])], "roms.zip"),
+    // The key can come after the ROM it opens.
+    new File([amigaForever(d)], "amiga-os.rom"),
+    new File([key], "rom.key"),
+    new File([synthetic(a, { id: "0".repeat(40) })], "patched.rom"),
+    new File([encoder.encode("not a zip")], "broken.zip"),
+  ], (...step) => progress.push(step));
+  assert.deepEqual(ids(search), [a, b, c, d].map((rom) => rom.id));
+  assert.deepEqual(search.found[3].bytes, synthetic(d));
+  assert.deepEqual(search.unknown, ["patched.rom"]);
+  assert.deepEqual(search.unreadable, ["broken.zip"]);
+  assert.deepEqual(search.needKey, []);
+  assert.deepEqual(progress.at(-1), [7, 8]);
+});
+
+test("a ZIP can hold an Amiga Forever ROM with its key", async () => {
+  const zip = storedZip([["rom/amiga-os-130.rom", amigaForever(legacyA500)], ["rom/rom.key", key]]);
+  assert.deepEqual(ids(await findKickstarts([new File([zip], "af.zip")])), [legacyA500.id]);
+});
+
+test("a search that finds nothing says what to do", async () => {
+  const say = async (...files) => kickstartSearchError(await findKickstarts(files));
+  const locked = new File([amigaForever(legacyA500)], "amiga-os-130.rom");
+  assert.match(await say(locked), /rom\.key file at the same time/);
+  assert.match(await say(locked, new File([key.map((byte) => byte ^ 1)], "rom.key")), /not a recognised/);
+  assert.match(await say(new File([synthetic(legacyA500, { id: "0".repeat(40) })], "a.rom")), /not a recognised/);
+  assert.match(await say(new File([encoder.encode("no")], "a.zip")), /could not be read/);
+  assert.match(await say(new File([encoder.encode("no")], "a.txt")), /No Kickstart ROM found/);
+});
+
+test("automatic firmware suits the game and never causes a firmware error", () => {
+  const names = (item, prefs = {}) => automaticKickstarts({ id, format: "adf", ...item }, validated(prefs))
+    .map((rom) => KICKSTARTS.find((known) => known.id === rom).filename);
+  assert.deepEqual(names({ name: "Battle Game (1988)(Someone)" }).slice(0, 3),
+    ["kick34005.A500", "kick33180.A500", "kick37175.A500"]);
+  assert.equal(names({ name: "Battle Game" }).length, KICKSTARTS.length);
+  assert.deepEqual(names({ name: "Big Game (AGA)" }),
+    ["kick40068.A1200", "kick39106.A1200", "kick40068.A4000", "kick39106.A4000"]);
+  assert.equal(names({ name: "Hard Disk", format: "hdf" })[0], "kick40068.A1200");
+  assert.ok(!names({ name: "Hard Disk", format: "hdf" }).includes("kick34005.A500"));
+  const override = (model) => ({ overrides: { [id]: { name: "x", model, chip: "auto", speed: "400" } } });
+  assert.deepEqual(names({ name: "Game" }, override("A600")), ["kick40063.A600", "kick37350.A600"]);
+  // An AGA game on an A500 has no suitable firmware, so nothing is offered.
+  assert.deepEqual(names({ name: "Game AGA" }, override("A500")), []);
+  for (const model of ["auto", "A500", "A500PLUS", "A600", "A1200", "A4000"])
+    for (const item of [{ name: "Game" }, { name: "Game AGA" }, { name: "Disk", format: "hdf" }])
+      for (const prefs of [{ amigaModel: model }, override(model)]) {
+        const game = { id, format: "adf", ...item }, preferences = validated(prefs);
+        for (const rom of automaticKickstarts(game, preferences))
+          assert.equal(amigaProfile({ item: game, rom: new Uint8Array(8), firmwareSource: "library",
+            kickstart: KICKSTARTS.find((known) => known.id === rom), preferences }).firmwareError, "");
+      }
+});
+
+test("an unchosen AROS default becomes automatic, a chosen one stays", () => {
+  const item = { id, name: "Game", format: "adf" };
+  prefsData.clear();
+  prefsData.set("replay.preferences.v1", JSON.stringify({ amigaKickstart: "aros", view: "list" }));
+  assert.equal(getPreferences().amigaKickstart, "auto");
+  assert.ok(savePreferences({ view: "shelf" }));
+  assert.equal(getPreferences().amigaKickstart, "auto");
+  assert.ok(savePreferences({ amigaKickstart: "aros" }));
+  assert.ok(savePreferences({ view: "list" }));
+  assert.equal(getPreferences().amigaKickstart, "aros");
+  // A 1.3 default steps aside for AGA games, but a per-game choice does not.
+  assert.ok(savePreferences({ amigaKickstart: legacyA500.id }));
+  assert.equal(amigaFirmwareChoice(item), legacyA500.id);
+  assert.equal(amigaFirmwareChoice({ ...item, name: "Game AGA" }), "auto");
+  assert.ok(savePreferences({ overrides: { [id]: { name: "Game AGA", model: "auto", chip: "auto", speed: "400", kickstart: legacyA500.id } } }));
+  assert.equal(amigaFirmwareChoice({ ...item, name: "Game AGA" }), legacyA500.id);
+});
+
+test("the shared server library accepts only known ROMs from its own pages", async (t) => {
+  const { createServer } = await import("node:http");
+  const { mkdtemp, readdir, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { libraryApi } = await import("../library.mjs");
+  const base = await mkdtemp(join(tmpdir(), "rasterplay-kickstarts-"));
+  const directory = join(base, "kickstarts");
+  const start = async (options) => {
+    const server = createServer(libraryApi({ libraryState: join(base, "state"), ...options }));
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    return "http://127.0.0.1:" + server.address().port;
+  };
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const off = await start({ kickstartDirectory: "" });
+  assert.deepEqual(await (await fetch(off + "/api/kickstarts")).json(), { enabled: false, roms: [] });
+
+  const url = await start({ kickstartDirectory: directory });
+  const post = (path, body, headers = {}) => fetch(url + "/api/kickstarts/" + path, {
+    method: "POST", body, headers: { Origin: url, "Content-Type": "application/octet-stream", ...headers },
+  });
+  const rom = synthetic(legacyA500);
+  assert.equal((await post("add", rom, { Origin: "http://other.example" })).status, 403);
+  assert.equal((await post("add", rom, { "Content-Type": "text/plain" })).status, 415);
+  assert.equal((await post("add", synthetic(legacyA500, { id: "0".repeat(40) }))).status, 422);
+  assert.equal((await post("add", new Uint8Array(524289))).status, 413);
+  assert.deepEqual(await readdir(directory), []);
+  assert.equal((await post("add", rom)).status, 200);
+  assert.equal((await post("add", rom)).status, 200);
+  await writeFile(join(directory, "notes.txt"), "ignored");
+  const list = await (await fetch(url + "/api/kickstarts")).json();
+  assert.equal(list.enabled, true);
+  assert.deepEqual(list.roms.map(({ id }) => id), [legacyA500.id]);
+  const read = await fetch(url + "/api/kickstarts/" + legacyA500.id);
+  assert.deepEqual(new Uint8Array(await read.arrayBuffer()), rom);
+  assert.equal((await fetch(url + "/api/kickstarts/" + legacyA500.id, { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+  for (const path of ["../notes.txt", "%2e%2e%2fnotes.txt", "f".repeat(40)])
+    assert.equal((await fetch(url + "/api/kickstarts/" + path)).status, 404);
+  assert.equal((await post("remove/" + "f".repeat(40))).status, 404);
+  assert.equal((await post("remove/" + legacyA500.id)).status, 200);
+  assert.deepEqual(await readdir(directory), ["notes.txt"]);
 });

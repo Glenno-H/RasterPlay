@@ -14,7 +14,7 @@ let busy = false;
 function error(status, message) {
   return Object.assign(Error(message), { status });
 }
-function sameOrigin(req) {
+export function sameOrigin(req) {
   if (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin") return false;
   try {
     const origin = new URL(req.headers.origin);
@@ -142,6 +142,10 @@ export function vaultApi(options = {}) {
       if (!operations.has(operation)) throw error(404, "Vault route not found.");
       if (req.method !== "POST") throw error(405, "Use POST for the save vault.");
       if (!sameOrigin(req)) throw error(403, "Open the save vault from this server.");
+      // A client can receive its whole answer just before this server notices.
+      // Give the previous request a moment before turning the next one away.
+      for (let tries = 0; busy && tries < 10; tries++)
+        await new Promise(resolve => setTimeout(resolve, 25));
       if (busy) throw error(429, "The save vault is busy. Try again.");
       busy = true;
       acquired = true;

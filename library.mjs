@@ -1,6 +1,7 @@
 import { clubApi } from "./club.mjs";
 import { healthApi } from "./health.mjs";
 import { vaultApi } from "./vault.mjs";
+import { kickstartApi } from "./kickstarts.mjs";
 import { setupApi } from "./setup.mjs";
 import { discoverApi } from "./discover.mjs";
 import { createHash } from "node:crypto";
@@ -377,6 +378,7 @@ export function libraryApi(options) {
   const discover = discoverApi(services);
   const setup = setupApi(services);
   const vault = vaultApi({ libraryState: managed.state, ...options });
+  const kickstarts = kickstartApi(options);
   return async (req, res) => {
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
@@ -394,6 +396,7 @@ export function libraryApi(options) {
       if (url.pathname === "/api/manage/health") return await health(req, res, url, json);
       if (url.pathname.startsWith("/api/club/")) return await club(req, res, url, json);
       if (url.pathname.startsWith("/api/vault/")) return await vault(req, res);
+      if (/^\/api\/kickstarts(?:\/|$)/.test(url.pathname)) return await kickstarts(req, res, url, json);
       if (url.pathname === "/api/discover" || url.pathname === "/api/manage/discover")
         return await discover(req, res);
       if (url.pathname.startsWith("/api/manage/setup/") || url.pathname === "/api/setup/status")

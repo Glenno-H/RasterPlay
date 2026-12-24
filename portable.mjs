@@ -74,13 +74,12 @@ export async function portablePage() {
     '"./systems.mjs"',
     JSON.stringify(jsURL(await read("app/systems.mjs"))),
   );
-  entry = replaceOnce(
-    entry,
-    '"./zip.mjs"',
-    JSON.stringify(jsURL(await read("app/zip.mjs"))),
-  );
+  const zipURL = JSON.stringify(jsURL(await read("app/zip.mjs")));
+  entry = replaceOnce(entry, '"./zip.mjs"', zipURL);
   entry = replaceOnce(entry, '"./arcade.mjs"', JSON.stringify(jsURL(await read("app/arcade.mjs"))));
-  const kickstartURL = jsURL(await read("app/kickstart.mjs"));
+  const kickstartURL = jsURL(
+    replaceOnce(await read("app/kickstart.mjs"), '"./zip.mjs"', zipURL),
+  );
   entry = replaceOnce(
     entry,
     '"./kickstart.mjs"',

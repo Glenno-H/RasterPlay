@@ -665,8 +665,8 @@ def test_cross_tab_saves_and_kickstart_mutations(browser, url):
             assert state["ids"] == [a1200], state
         else:
             # Replacement goes first; the racing removal then deletes the new
-            # target and updates the freshly-migrated selection to AROS.
-            assert state["selected"] == "aros", state
+            # target and updates the freshly-migrated selection to Automatic.
+            assert state["selected"] == "auto", state
             assert state["ids"] == [], state
 
     # A failed replacement restores the old library and every player selection.
@@ -960,16 +960,12 @@ def test_missing_damaged_and_hdf_delivery(browser, url):
         }""",
         a500,
     )
+    # A 1.3 default steps aside for an AGA title when a suitable ROM is stored.
     page.goto(url)
-    page.click('[data-view="list"]')
-    page.click('[data-system="amiga"]')
-    page.locator("#results li").filter(has_text="AGA Hard Disk").locator(
-        ".play"
-    ).click()
-    expect(page.locator("#error")).to_contain_text(
-        "AGA game needs an Amiga 1200 or 4000 Kickstart"
-    )
-    expect(page.locator("iframe")).to_have_count(0)
+    config = launch_config(page, "AGA Hard Disk")
+    assert config["kickstartFilename"] == "kick40068.A1200", config
+    assert config["defaultOptions"]["puae_model"] == "A1200", config
+    page.click("#exit")
     page.evaluate(
         """id => {
           const prefs = JSON.parse(
@@ -1010,7 +1006,7 @@ def test_missing_damaged_and_hdf_delivery(browser, url):
         ".play"
     ).click()
     expect(page.locator("#error")).to_contain_text(
-        "no longer in this browser’s library"
+        "no longer in the library"
     )
     expect(page.locator("iframe")).to_have_count(0)
 

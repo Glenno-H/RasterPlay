@@ -11,8 +11,9 @@ import json
 import os
 import re
 import subprocess
+import zipfile
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error, expect, sync_playwright
 from browser import root, disk
 
 MAGIC = b"RasterPlay synthetic Kickstart fixture v1; not firmware"
@@ -158,7 +159,7 @@ def test_library(page, url):
     a1200 = rom_id("kick40068.A1200")
     page.goto(url + "settings#emulator")
     page.click('[data-do="platform-amiga"]')
-    expect(page.locator("[name=amigaKickstart]")).to_have_value("aros")
+    expect(page.locator("[name=amigaKickstart]")).to_have_value("auto")
     expect(page.locator("#kickstart-library")).to_contain_text(
         "No Kickstarts stored. AROS remains available."
     )
@@ -180,7 +181,7 @@ def test_library(page, url):
     switch_player(page, "Sam")
     go(page, "emulator")
     page.click('[data-do="platform-amiga"]')
-    expect(page.locator("[name=amigaKickstart]")).to_have_value("aros")
+    expect(page.locator("[name=amigaKickstart]")).to_have_value("auto")
     use_default(page, a500)
     switch_player(page, "Player 1")
 
@@ -204,18 +205,18 @@ def test_library(page, url):
     page.click('[data-do="platform-amiga"]')
     expect(page.locator("[name=amigaKickstart]")).to_have_value(a1200)
 
-    # Removing the shared ROM returns every player to AROS.
+    # Removing the shared ROM returns every player to Automatic.
     page.click(f'[data-do="kickstart-remove-{a1200}"]')
     page.click("dialog .primary")
     expect(page.locator("#toast")).to_contain_text("Kickstart removed")
-    expect(page.locator("[name=amigaKickstart]")).to_have_value("aros")
+    expect(page.locator("[name=amigaKickstart]")).to_have_value("auto")
     expect(page.locator("#kickstart-library")).to_contain_text(
         "No Kickstarts stored"
     )
     switch_player(page, "Player 1")
     go(page, "emulator")
     page.click('[data-do="platform-amiga"]')
-    expect(page.locator("[name=amigaKickstart]")).to_have_value("aros")
+    expect(page.locator("[name=amigaKickstart]")).to_have_value("auto")
 
     for width, height in ((600, 800), (320, 700)):
         page.set_viewport_size({"width": width, "height": height})
@@ -288,7 +289,7 @@ def test_damaged_and_failed_removal(page, url):
     page.click(f'[data-do="kickstart-discard-0"]')
     page.click("dialog .primary")
     expect(page.locator("#toast")).to_contain_text("Kickstart removed")
-    expect(page.locator("[name=amigaKickstart]")).to_have_value("aros")
+    expect(page.locator("[name=amigaKickstart]")).to_have_value("auto")
     print("Damaged ROM and rollback states passed")
 
 
@@ -303,12 +304,12 @@ def test_storage_unavailable(browser, url):
     expect(page.locator("#page .warning")).to_contain_text(
         "storage is unavailable"
     )
-    expect(page.locator("[name=amigaKickstart]")).to_have_value("aros")
+    expect(page.locator("[name=amigaKickstart]")).to_have_value("auto")
     page.locator("#kickstart-file").set_input_files(
         fixture("kick34005.A500")
     )
     expect(page.locator("#toast")).to_contain_text("storage is unavailable")
-    expect(page.locator("[name=amigaKickstart]")).to_have_value("aros")
+    expect(page.locator("[name=amigaKickstart]")).to_have_value("auto")
     page.close()
     print("Unavailable Kickstart storage leaves AROS usable")
 
@@ -336,6 +337,151 @@ def test_failed_add_and_replace_preserve_state(page, url):
     expect(page.locator("[name=amigaKickstart]")).to_have_value(a500)
     expect(page.locator("#kickstart-library")).to_contain_text("kick34005.A500")
     print("Failed add and replace leave the library and selection intact")
+
+
+def test_folder_import(browser, url):
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.add_init_script(DIGEST_HOOK)
+    page.goto(url + "settings#emulator")
+    page.click('[data-do="platform-amiga"]')
+    key = bytes((i * 7 + 13) & 255 for i in range(2069))
+    with TemporaryDirectory() as folder:
+        roms = Path(folder) / "Kickstarts"
+        (roms / "forever").mkdir(parents=True)
+        (roms / "a500.rom").write_bytes(fixture("kick34005.A500")["buffer"])
+        (roms / "notes.txt").write_text("not a ROM")
+        (roms / "patched.rom").write_bytes(invalid_fixture()["buffer"])
+        with zipfile.ZipFile(roms / "a600.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("kick/a600.rom", fixture("kick40063.A600")["buffer"])
+        plain = fixture("kick40068.A1200")["buffer"]
+        locked = b"AMIROMTYPE1" + bytes(b ^ key[i % len(key)] for i, b in enumerate(plain))
+        (roms / "forever/amiga-os-310-a1200.rom").write_bytes(locked)
+
+        # Without its key, an encrypted ROM explains itself and adds nothing.
+        page.locator("#kickstart-file").set_input_files(str(roms / "forever/amiga-os-310-a1200.rom"))
+        expect(page.locator("#toast")).to_contain_text("rom.key")
+        expect(page.locator("[data-kickstart-id]")).to_have_count(0)
+
+        (roms / "forever/rom.key").write_bytes(key)
+        with page.expect_file_chooser() as chooser:
+            page.click('[data-do="kickstart-folder"]')
+        chooser.value.set_files(str(roms))
+        expect(page.locator("#toast")).to_contain_text("Added Kickstart")
+        expect(page.locator("#toast")).to_contain_text("patched.rom")
+        expect(page.locator("[data-kickstart-id]")).to_have_count(3)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if os.environ.get("SHOTS"):
+            page.screenshot(path=os.environ["SHOTS"] + "/kick-phone.png")
+            page.set_viewport_size({"width": 1280, "height": 900})
+            page.screenshot(path=os.environ["SHOTS"] + "/kick-desk.png")
+        use_default(page, rom_id("kick34005.A500"))
+        page.reload()
+        page.click('[data-do="platform-amiga"]')
+        expect(page.locator("[data-kickstart-id]")).to_have_count(3)
+        expect(page.locator("[name=amigaKickstart]")).to_have_value(rom_id("kick34005.A500"))
+
+        # A replacement must name one ROM.
+        page.click(f'[data-do="kickstart-replace-{rom_id("kick34005.A500")}"]')
+        page.locator("#kickstart-file").set_input_files([str(roms / "a500.rom"), str(roms / "a600.zip")])
+        expect(page.locator("#toast")).to_contain_text("Choose one Kickstart")
+    page.close()
+    print("A folder adds plain, zipped and Amiga Forever ROMs")
+
+
+def test_shared_library(browser, url):
+    """One upload serves every browser, and Automatic picks from it."""
+    a500, a1200 = rom_id("kick34005.A500"), rom_id("kick40068.A1200")
+
+    def device():
+        context = browser.new_context()
+        page = context.new_page()
+        page.add_init_script(DIGEST_HOOK)
+        page.route("**/amiga", lambda route: route.fulfill(headers={"Cross-Origin-Embedder-Policy": "require-corp", "Cross-Origin-Resource-Policy": "same-origin"}, content_type="text/html", body=AMIGA_PAGE))
+        page.route("**/amiga/src/emulator.js", lambda route: route.fulfill(headers={"Cross-Origin-Embedder-Policy": "require-corp", "Cross-Origin-Resource-Policy": "same-origin"}, content_type="text/javascript", body=EMULATOR_STUB))
+        return page
+
+    def settings(page):
+        page.goto("about:blank")
+        page.goto(url + "settings#emulator")
+        page.click('[data-do="platform-amiga"]')
+
+    def firmware(page, name):
+        page.goto(url)
+        page.click('[data-view="list"]')
+        page.click('[data-system="amiga"]')
+        page.locator("#results li").filter(has_text=name).locator(".play").click()
+        # Launching waits for the firmware, so look the frame up each time.
+        for _ in range(200):
+            frame = next((f for f in page.frames if urlsplit(f.url).path == "/amiga"), None)
+            try:
+                if frame and frame.evaluate("!!window.lastPlayer"):
+                    return frame.evaluate("window.lastPlayer.config.defaultOptions.puae_kickstart")
+            except Error:
+                pass
+            page.wait_for_timeout(50)
+        raise AssertionError("The player did not start")
+
+    first = device()
+    # This ROM was added before the server could keep it.
+    first.route("**/api/kickstarts", lambda route: route.fulfill(json={"enabled": False, "roms": []}))
+    settings(first)
+    add_rom(first, "kick40068.A1200")
+    expect(first.locator('[data-do="kickstart-share"]')).to_have_count(0)
+    first.unroute("**/api/kickstarts")
+    second = device()
+    settings(second)
+    expect(second.locator("[data-kickstart-id]")).to_have_count(0)
+    second.locator("#kickstart-file").set_input_files(fixture("kick34005.A500"))
+    expect(second.locator("#toast")).to_contain_text("picks the best one")
+
+    settings(first)
+    expect(first.locator("[data-kickstart-id]")).to_have_count(2)
+    expect(first.locator("#page")).to_contain_text("Only in this browser")
+    if os.environ.get("SHOTS"):
+        first.set_viewport_size({"width": 390, "height": 844})
+        first.locator('[data-do="kickstart-share"]').scroll_into_view_if_needed()
+        first.screenshot(path=os.environ["SHOTS"] + "/shared-phone.png")
+        assert first.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    first.click('[data-do="kickstart-share"]')
+    expect(first.locator("#toast")).to_contain_text("with all devices")
+    expect(first.locator('[data-do="kickstart-share"]')).to_have_count(0)
+
+    third = device()
+    settings(third)
+    expect(third.locator("[data-kickstart-id]")).to_have_count(2)
+    expect(third.locator("[name=amigaKickstart]")).to_have_value("auto")
+    assert firmware(third, "Plain Game") == "kick34005.A500"
+    expect(third.locator("#compatibility summary")).to_contain_text("Kickstart 1.3")
+    assert firmware(third, "AGA Game") == "kick40068.A1200"
+    # A 1.3 default still lets AGA games start.
+    settings(third)
+    use_default(third, a500)
+    assert firmware(third, "AGA Game") == "kick40068.A1200"
+
+    settings(third)
+    third.click(f'[data-do="kickstart-remove-{a500}"]')
+    expect(third.locator("dialog")).to_contain_text("Every device will lose it")
+    third.click("dialog .primary, dialog .danger")
+    expect(third.locator("[data-kickstart-id]")).to_have_count(1)
+    expect(third.locator("[name=amigaKickstart]")).to_have_value("auto")
+    # The next best ROM steps in, then AROS once the server can't be reached.
+    assert firmware(third, "Plain Game") == "kick40068.A1200"
+    third.route("**/api/kickstarts*", lambda route: route.abort())
+    assert firmware(third, "Plain Game") == "aros"
+    for page in (first, second, third):
+        page.context.close()
+    print("Shared Kickstarts reach every device and Automatic picks a suitable one")
+
+
+def shared_server(env, folder):
+    # The server checks ROMs too, so give it the same synthetic digest.
+    hook = Path(folder) / "digest.mjs"
+    hook.write_text(DIGEST_HOOK.replace("window.", "globalThis."))
+    return subprocess.Popen(
+        ["node", "--import", str(hook), "serve.mjs"], cwd=root,
+        env={**env, "REPLAY_KICKSTART_DIR": str(Path(folder) / "kickstarts")},
+        text=True, stdout=subprocess.PIPE,
+    )
 
 
 def test_managed_options_override_saved_puae(page, url):
@@ -562,11 +708,21 @@ def test_launch_and_session_overrides(page, url):
     assert "-13" in config["gameName"], config
     page.click("#exit")
 
-    # AGA media rejects non-AGA firmware before creating a player frame.
+    # AGA media rejects a non-AGA firmware chosen for that game, before
+    # creating a player frame. A default steps aside instead.
     page.goto(url + "settings#emulator")
     page.click('[data-do="platform-amiga"]')
     use_default(page, a500)
     page.goto(url)
+    page.evaluate("""async (kickstart) => {
+      const { items } = await (await fetch('/api/amiga?filter=all&q=AGA')).json();
+      const prefs = JSON.parse(localStorage.getItem('replay.preferences.v1'));
+      prefs.overrides = { ...prefs.overrides, [items[0].id]: {
+        name: items[0].name, model: 'auto', chip: 'auto', speed: '400', kickstart,
+      } };
+      localStorage.setItem('replay.preferences.v1', JSON.stringify(prefs));
+    }""", a500)
+    page.reload()
     page.click('[data-view="list"]')
     page.click('[data-system="amiga"]')
     row = page.locator("#results li").filter(has_text="AGA Game")
@@ -650,6 +806,7 @@ def main():
                 test_damaged_and_failed_removal(page, url)
                 test_failed_add_and_replace_preserve_state(page, url)
                 test_storage_unavailable(browser, url)
+                test_folder_import(browser, url)
                 page.close()
                 page = browser.new_page()
                 page.add_init_script(DIGEST_HOOK)
@@ -659,6 +816,11 @@ def main():
                 page.add_init_script(DIGEST_HOOK)
                 test_managed_options_override_saved_puae(page, url)
                 page.close()
+                with shared_server(env, folder) as shared:
+                    try:
+                        test_shared_library(browser, shared.stdout.readline().split()[-1])
+                    finally:
+                        shared.terminate()
             finally:
                 server.terminate()
 

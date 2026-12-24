@@ -226,7 +226,7 @@ Click the player for mouse control. Press Esc to release the mouse. RasterPlay g
 
 ### Kickstart library and machine settings
 
-AROS remains the built-in default and no Commodore firmware is supplied. In **Settings → Emulators → Amiga**, you can add your own uncompressed Kickstart dumps. RasterPlay identifies each ROM by its size and SHA-1 content fingerprint, never by its filename, and accepts only these known dumps:
+AROS is built in and no Commodore firmware is supplied. In **Settings → Emulators → Amiga**, you can add your own Kickstart dumps. **Add Kickstart** takes one or more ROMs or ZIPs. **Add a folder** checks a whole folder and its subfolders, and adds every ROM it recognises. The browser may call this an upload. Files are checked in the browser, and only recognised ROMs are stored. Amiga Forever ROMs are decrypted when their `rom.key` is chosen with them or is in the same folder. The key is not stored. RasterPlay identifies each ROM by its size and SHA-1 content fingerprint, never by its filename, and accepts only these known dumps:
 
 | PUAE filename | Kickstart | Machine |
 |---|---|---|
@@ -240,9 +240,19 @@ AROS remains the built-in default and no Commodore firmware is supplied. In **Se
 | `kick39106.A4000` | 3.0, revision 39.106 | Amiga 4000 |
 | `kick40068.A4000` | 3.1, revision 40.068 | Amiga 4000 |
 
-Archives, encrypted Amiga Forever images, unsupported revisions and modified dumps are rejected. A failed add, replacement or removal leaves the existing library and player selections unchanged. Replacing or removing a shared ROM updates every player that selected it.
+Archives other than ZIP, encrypted ROMs without their `rom.key`, unsupported revisions and modified dumps are rejected. A failed add, replacement or removal keeps the existing ROM. Replacing or removing a shared ROM updates every player that selected it.
 
-The ROM bytes are stored in this browser's IndexedDB and are never uploaded or sent to the server. The library is shared by players in the same browser and site origin, while each player's default choice is stored separately in local preferences. Choose **AROS (built in)** to clear the default selection. Clearing site data removes the stored ROMs, so keep your own backups. There is no firmware upload, synchronisation or cross-device library.
+ROMs are stored in this browser's IndexedDB by default and are never sent anywhere. Players in the same browser and site origin share them. Clearing site data removes them, so keep your own backups.
+
+To share one library with every device, set `REPLAY_KICKSTART_DIR` to a writable directory and restart the server:
+
+```sh
+export REPLAY_KICKSTART_DIR="$HOME/.local/share/rasterplay/kickstarts"
+```
+
+New ROMs then go to the server, and **Share with all devices** copies any that were added to this browser earlier. With Docker Compose, set `RASTERPLAY_KICKSTART_DIR=/data/kickstarts` instead. The server checks each file itself and only accepts the dumps listed above. RasterPlay has no login, so anyone who can open the site can use, copy or remove these ROMs. Leave this off on a public server.
+
+**Default firmware** starts as **Automatic**. Floppy games use the newest Kickstart 1.x you have, then later machines. AGA titles and hard disk images prefer Kickstart 3.x. If you chose a machine model, only a ROM for that model is used. AROS runs the game when nothing suits. A default you pick yourself applies to every game except AGA titles it can't start, and a game's own setting always comes first. Each player's default is stored separately. Checkpoints only load with the firmware they were made with. To load an older AROS checkpoint, open **Amiga compatibility** below the screen and choose **Restart with AROS**.
 
 Each player can choose a default firmware, video standard, CPU model, CPU compatibility, blit timing and collision level. Search for an Amiga release to override those values, its model, Chip RAM and floppy speed for just that game. Firmware with an automatic model follows its own machine; an explicitly incompatible model fails before launch. AGA-tagged media requires an AGA-capable selection (Amiga 1200/4000 or AROS). Changing firmware or machine-affecting options gives the game a separate EmulatorJS settings namespace, and RasterPlay's managed options take precedence over stale saved core options.
 

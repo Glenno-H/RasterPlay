@@ -1,7 +1,7 @@
 // Profiles are browser-local preferences, never accounts or permissions.
 // Hold the page's identity steady if another tab switches players mid-game.
 import { emulatorSystems } from "./systems.mjs";
-import { kickstartById, legacyA500, withStorageLock } from "./kickstart.mjs";
+import { KICKSTARTS, kickstartById, legacyA500, withStorageLock } from "./kickstart.mjs";
 
 const playersKey = "rasterplay.players.v1";
 const defaultPlayer = { id: "default", name: "Player 1" };
@@ -137,7 +137,7 @@ export const choices = {
   amigaCollision: ["playfields", "none", "sprites", "full"],
 };
 const kickstartChoice = (value) =>
-  value === "aros" || !!kickstartById(value) ? value : null;
+  value === "auto" || value === "aros" || !!kickstartById(value) ? value : null;
 export const amigaOptionKeys = [
   "amigaVideo",
   "amigaCpuModel",
@@ -179,7 +179,7 @@ export function validated(input = {}) {
   }
   for (const k of flags)
     prefs[k] = typeof input?.[k] === "boolean" ? input[k] : true;
-  prefs.amigaKickstart = kickstartChoice(input?.amigaKickstart) || "aros";
+  prefs.amigaKickstart = kickstartChoice(input?.amigaKickstart) || "auto";
   if (!prefs.history && prefs.start === "recent") prefs.start = "disks";
   const codes = Object.keys(defaultKeys).map((k) => input?.keys?.[k]);
   if (
@@ -219,6 +219,9 @@ export function getPreferences() {
     // Older releases stored CPC even when the player left it as the default.
     if (data.system === "cpc" && data.explicitCpcStartup !== true)
       data.system = "all";
+    // They also stored AROS, the only default before Automatic.
+    if (data.amigaKickstart === "aros" && data.explicitAros !== true)
+      data.amigaKickstart = "auto";
     return validated(data);
   }
   // Earlier Replay releases used a plain view name. No migration of favourites
@@ -234,6 +237,7 @@ function storePreferences(input) {
   // A CPC choice reaching this point came from an explicit save or a
   // previously marked preference. Store both together in one write.
   if (prefs.system === "cpc") prefs.explicitCpcStartup = true;
+  if (prefs.amigaKickstart === "aros") prefs.explicitAros = true;
   return store(prefsKey, prefs);
 }
 export function savePreferences(patch) {
@@ -275,7 +279,37 @@ export function amigaFirmwareChoice(item, preferences) {
   // Re-read at launch unless the caller supplies one coherent snapshot.
   const prefs = preferences ?? getPreferences();
   const custom = item?.id ? prefs.overrides[item.id] : null;
-  return custom?.kickstart ?? prefs.amigaKickstart;
+  const choice = custom?.kickstart ?? prefs.amigaKickstart;
+  // A default for older machines can't start an AGA game. Pick another then,
+  // but respect a firmware chosen for this one game.
+  return !custom?.kickstart && agaGame.test(item?.name) &&
+    kickstartById(choice)?.aga === false
+    ? "auto"
+    : choice;
+}
+
+const agaGame = /\b(AGA|A1200|A4000|CD32)\b/i;
+// Most floppy games were written for Kickstart 1.3. Later machines come last.
+const floppyOrder = ["A500", "A500PLUS", "A600", "A1200", "A4000"];
+const hardDiskOrder = ["A1200", "A4000", "A600", "A500PLUS"];
+
+// Kickstarts worth trying for a game, best first. Every one suits the game
+// and any model the player chose. With none of them, the game uses AROS.
+export function automaticKickstarts(item, preferences) {
+  const prefs = preferences ?? getPreferences();
+  const custom = prefs.overrides[item.id];
+  const tagged = agaGame.test(item.name);
+  const model = custom?.model ?? (tagged ? "auto" : prefs.amigaModel);
+  const order = model !== "auto"
+    ? [modelFamily(model)]
+    : tagged || item.format === "hdf" ? hardDiskOrder : floppyOrder;
+  // Within a machine, the last release is best: 1.3 over 1.2, 3.1 over 3.0.
+  return KICKSTARTS
+    .filter((rom) => order.includes(modelFamily(rom.model)) && (!tagged || rom.aga))
+    .sort((a, b) =>
+      order.indexOf(modelFamily(a.model)) - order.indexOf(modelFamily(b.model)) ||
+      parseFloat(b.revision) - parseFloat(a.revision))
+    .map((rom) => rom.id);
 }
 
 const puaeModel = (model) => (model === "A4000" ? "A4030" : model);
@@ -294,7 +328,7 @@ export function amigaProfile({
   // Re-read at launch unless the caller supplies one coherent snapshot.
   const prefs = preferences ?? getPreferences();
   const custom = prefs.overrides[item.id];
-  const tagged = /\b(AGA|A1200|A4000|CD32)\b/i.test(item.name);
+  const tagged = agaGame.test(item.name);
   const compatible =
     !tagged && (item.format === "adf" || item.format === "dms");
   // This release needs 2 MB unless the player explicitly chose a profile.

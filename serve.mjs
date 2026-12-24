@@ -115,7 +115,7 @@ export function localServer(options) {
         .end(JSON.stringify([...corePaths.keys()]));
     }
     if ((req.method === "GET" && req.url.startsWith("/api/")) ||
-        (req.method === "POST" && (req.url.startsWith("/api/club/") || req.url.startsWith("/api/vault/") || req.url.startsWith("/api/artwork/") || req.url.startsWith("/api/manage/"))))
+        (req.method === "POST" && (req.url.startsWith("/api/club/") || req.url.startsWith("/api/vault/") || req.url.startsWith("/api/kickstarts/") || req.url.startsWith("/api/artwork/") || req.url.startsWith("/api/manage/"))))
       return api(req, res);
     let path = assets.get(req.url.split("?")[0]);
     const core = /^\/cores\/([a-z0-9_]+)\/(core\.js|core\.wasm|build\.json|core\.json|license\.txt)$/.exec(req.url);

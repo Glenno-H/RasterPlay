@@ -34,8 +34,10 @@ import { landscape } from "./art.mjs";
 import { artKinds, mountArtManager } from "./art-manager.mjs";
 import {
   addKickstart,
+  findKickstarts,
   kickstartById,
   kickstartLabel,
+  kickstartSearchError,
   listKickstarts,
   removeKickstart,
   replaceKickstart,
@@ -157,6 +159,7 @@ let s = getPreferences(),
   kickstarts = [],
   damagedKickstarts = [],
   kickstartError = "",
+  kickstartsShared = false,
   kickstartLoading = false,
   kickstartRevision = 0,
   kickstartFileOperation = 0,
@@ -181,6 +184,7 @@ const choice = (key, title, note, options, value) =>
 const firmwareOptions = (includeInherit, selected) => {
   const options = {};
   if (includeInherit) options.inherit = "Use system default";
+  options.auto = "Automatic";
   options.aros = "AROS (built in)";
   for (const rom of kickstarts) options[rom.id] = kickstartLabel(rom);
   const known = kickstartById(selected);
@@ -188,6 +192,12 @@ const firmwareOptions = (includeInherit, selected) => {
     options[selected] = kickstartLabel(known) + " · not in library";
   return options;
 };
+const firmwareName = (choice) =>
+  choice === "auto"
+    ? "Automatic"
+    : choice === "aros"
+      ? "AROS"
+      : kickstartLabel(kickstartById(choice));
 const inheritOptions = (options) => ({
   inherit: "Use system default",
   ...options,
@@ -248,7 +258,9 @@ function notify(msg, error = false) {
       "</span>" +
       btn("dismiss", "", "close", "square", "Dismiss")
     : "";
-  if (msg && !error) timeout = setTimeout(() => notify(""), 3000);
+  // Leave time to read a long result, such as a folder of ROMs.
+  if (msg && !error)
+    timeout = setTimeout(() => notify(""), Math.max(3000, msg.length * 50));
 }
 async function save(update) {
   const ok = await updatePreferences(update);
@@ -554,6 +566,7 @@ async function refreshKickstarts(message = "") {
     if (token !== kickstartRevision) return;
     kickstarts = result.roms;
     damagedKickstarts = result.damaged;
+    kickstartsShared = result.enabled;
     kickstartError = "";
   } catch (error) {
     if (token !== kickstartRevision) return;
@@ -575,7 +588,10 @@ function kickstartLibrary() {
   const selectedDamaged = damagedKickstarts.some(
     (rom) => rom.id === selected,
   );
-  const selectedMissing = selected !== "aros" && !selectedRom;
+  const selectedMissing = !!kickstartById(selected) && !selectedRom;
+  const unshared = kickstartsShared
+    ? kickstarts.filter((rom) => !rom.shared).length
+    : 0;
   const entries = kickstarts.map((rom) => {
     const current = rom.id === selected;
     return `<div class="kickstart-entry" data-kickstart-id="${clean(rom.id)}">${row(
@@ -584,6 +600,7 @@ function kickstartLibrary() {
         [
           rom.filename,
           "Revision " + rom.revision,
+          kickstartsShared && !rom.shared ? "Only in this browser" : "",
           rom.addedAt ? "Added " + date(rom.addedAt) : "",
         ]
           .filter(Boolean)
@@ -618,7 +635,12 @@ function kickstartLibrary() {
   return (
     heading(
       "Kickstart library",
-      btn("kickstart-add", "Add Kickstart…", "plus"),
+      '<div class="actions">' +
+        btn("kickstart-add", "Add Kickstart…", "plus") +
+        ("webkitdirectory" in HTMLInputElement.prototype
+          ? btn("kickstart-folder", "Add a folder…")
+          : "") +
+        "</div>",
     ) +
     (kickstartError
       ? `<div class="warning">${clean(kickstartError)}</div>`
@@ -626,15 +648,26 @@ function kickstartLibrary() {
     (selectedMissing && !kickstartError
       ? `<div class="warning">${
           selectedDamaged
-            ? "The selected Kickstart failed its integrity check. Replace it or choose AROS."
-            : "The selected Kickstart is not in this browser’s library. Add it again or choose AROS."
+            ? "The selected Kickstart failed its integrity check. Replace it or choose Automatic."
+            : "The selected Kickstart is not in the library. Add it again or choose Automatic."
         }</div>`
+      : "") +
+    (unshared
+      ? `<div class="warning">${
+          unshared === 1 ? "One ROM is" : num(unshared) + " ROMs are"
+        } only in this browser. ${btn(
+          "kickstart-share",
+          "Share with all devices",
+        )}</div>`
       : "") +
     `<div id="kickstart-library"><div id="kickstart-status" role="status">${
       kickstartLoading
-        ? "Checking this browser’s Kickstart library…"
+        ? "Checking the Kickstart library…"
         : kickstarts.length + damaged.length
-          ? "ROMs are stored only in this browser and shared by all players. Selection belongs to " +
+          ? (kickstartsShared
+              ? "ROMs on this server work on every device."
+              : "ROMs are stored only in this browser and shared by all players.") +
+            " Selection belongs to " +
             clean(active().name) +
             "."
           : "No Kickstarts stored. AROS remains available."
@@ -642,12 +675,19 @@ function kickstartLibrary() {
       ...(entries.length || damaged.length
         ? [...entries, ...damaged]
         : [
-            `<div class="empty">Add your own uncompressed Commodore Kickstart ROM. It is checked by content, not filename.</div>`,
+            `<div class="empty">Add your own Commodore Kickstart ROMs, or a folder of them. They are checked by content, not filename.</div>`,
           ]),
     )}</div>` +
-    '<input type="file" id="kickstart-file" accept=".rom,.bin,.A500,.A600,.A1200,.A4000" hidden />' +
+    '<input type="file" id="kickstart-file" accept=".rom,.bin,.A500,.A600,.A1200,.A4000,.zip,.key" multiple hidden />' +
+    '<input type="file" id="kickstart-folder" webkitdirectory hidden />' +
     hint(
-      "Supported: nine known Commodore A500, A500+, A600, A1200 and A4000 dumps. Replacing or removing a ROM updates every player’s selection; removing one returns affected players to AROS. No firmware is supplied or uploaded.",
+      (kickstartsShared
+        ? "Your browser may ask to “upload” the folder. Only recognised ROMs are sent, and only to this RasterPlay server. Anyone who can open this site can use, copy or remove them. "
+        : "Your browser may ask to “upload” the folder. The files are only read here and never leave this browser. ") +
+        "ZIPs work too. For Amiga Forever ROMs, include rom.key.",
+    ) +
+    hint(
+      "Supported: nine known Commodore A500, A500+, A600, A1200 and A4000 dumps. Replacing or removing a ROM updates every player’s selection; removing one returns affected players to Automatic. No firmware is supplied.",
     )
   );
 }
@@ -763,7 +803,7 @@ function emulator() {
             choice(
               "amigaKickstart",
               "Default firmware",
-              "Used for new launches unless a game has its own firmware setting.",
+              "Automatic picks the best Kickstart in your library for each game, or AROS if none suits. A game’s own setting comes first.",
               firmwareOptions(false, s.amigaKickstart),
               s.amigaKickstart,
             ),
@@ -819,9 +859,7 @@ function emulator() {
                       labels.chip[o.chip] + " RAM",
                       labels.speed[o.speed],
                       o.kickstart
-                        ? o.kickstart === "aros"
-                          ? "AROS"
-                          : kickstartLabel(kickstartById(o.kickstart))
+                        ? firmwareName(o.kickstart)
                         : "",
                       amigaOptionKeys.some((key) => o[key])
                         ? "custom video/CPU"
@@ -886,10 +924,7 @@ function gameModal(item) {
       inheritOptions(labels[k]),
       saved?.[k] ?? "inherit",
     )}</label>`;
-  const defaultFirmware =
-    s.amigaKickstart === "aros"
-      ? "AROS"
-      : kickstartLabel(kickstartById(s.amigaKickstart));
+  const defaultFirmware = firmwareName(s.amigaKickstart);
   modal(
     "Game settings",
     `<p class="path">${clean(item.name)}</p>` +
@@ -1284,9 +1319,9 @@ function graphics() {
       : "<p>Couldn’t open WebGL 2. Check hardware acceleration in your browser.</p>",
   );
 }
-function pickKickstartFile(mode) {
+function pickKickstartFile(mode, input = "#kickstart-file") {
   kickstartFileMode = mode;
-  const file = $("#kickstart-file");
+  const file = $(input);
   if (!file) return;
   file.value = "";
   file.click();
@@ -1298,7 +1333,11 @@ function confirmKickstartRemoval(id) {
     "Remove Kickstart?",
     `<p>Remove ${clean(
       rom ? kickstartLabel(rom) : "this stored ROM",
-    )} from this browser? Players using it will return to AROS. This cannot be undone.</p>`,
+    )} from ${
+      kickstarts.some((entry) => entry.id === id && entry.shared)
+        ? "the server? Every device will lose it."
+        : "this browser?"
+    } Players using it will return to Automatic. This cannot be undone.</p>`,
     "Remove",
     async () => {
       await removeKickstart(id);
@@ -1311,6 +1350,9 @@ function confirmKickstartRemoval(id) {
 
 async function kickstartAction(action, argument) {
   if (action === "add") return pickKickstartFile({ action: "add" });
+  if (action === "share") return shareKickstarts();
+  if (action === "folder")
+    return pickKickstartFile({ action: "add" }, "#kickstart-folder");
   if (action === "select") {
     if (await save({ amigaKickstart: argument })) render();
     return;
@@ -1335,27 +1377,73 @@ async function kickstartAction(action, argument) {
   }
 }
 
-async function storeKickstartFile(file) {
-  if (!file) return;
+// Copy ROMs that were added before the server could keep them.
+async function shareKickstarts() {
+  const operation = ++kickstartFileOperation;
+  try {
+    const waiting = kickstarts.filter((rom) => !rom.shared);
+    for (const { bytes } of waiting) await addKickstart(bytes);
+    await refreshKickstarts(
+      operation === kickstartFileOperation
+        ? "Shared " +
+            nameList(waiting.map(kickstartLabel), waiting.length) +
+            " with all devices."
+        : "",
+    );
+  } catch (error) {
+    await refreshKickstarts();
+    notify(error?.message || "The ROMs could not be shared.", true);
+  }
+}
+
+// "A, B and C", shortened when a folder has many.
+function nameList(names, limit = 4) {
+  const shown = names.slice(0, limit);
+  if (names.length > limit) shown.push(names.length - limit + " more");
+  return shown.length < 2
+    ? shown.join("")
+    : shown.slice(0, -1).join(", ") + " and " + shown.at(-1);
+}
+
+async function storeKickstartFiles(files) {
+  if (!files.length) return;
   const operation = ++kickstartFileOperation;
   const mode = { ...kickstartFileMode };
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const search = await findKickstarts(files, (done, total) => {
+      const status = $("#kickstart-status");
+      if (status && total > 20 && operation === kickstartFileOperation)
+        status.textContent = "Checking file " + (done + 1) + " of " + total + "…";
+    });
+    const { found } = search;
+    if (!found.length) throw Error(kickstartSearchError(search));
     let message;
     if (mode.action === "replace" && mode.id) {
-      const rom = await replaceKickstart(bytes, mode.id);
+      if (found.length > 1)
+        throw Error("Choose one Kickstart ROM for the replacement.");
+      const rom = await replaceKickstart(found[0].bytes, mode.id);
       s = getPreferences();
       message =
         "Stored " +
         kickstartLabel(rom) +
         ". Players using the replaced Kickstart now use this ROM.";
     } else {
-      const rom = await addKickstart(bytes);
+      for (const { bytes } of found) await addKickstart(bytes);
       s = getPreferences();
       message =
         "Added " +
-        kickstartLabel(rom) +
-        ". Choose it as the default above or for a specific game.";
+        nameList(found.map(({ rom }) => kickstartLabel(rom)), found.length) +
+        ". " +
+        (s.amigaKickstart === "auto"
+          ? "RasterPlay picks the best one for each game."
+          : "Choose " +
+            (found.length > 1 ? "one" : "it") +
+            " as the default above or for a specific game.");
+      const skipped = [...search.unknown, ...search.unreadable];
+      if (skipped.length)
+        message += " Not recognised: " + nameList(skipped) + ".";
+      if (search.needKey.length)
+        message += " Encrypted, needs rom.key: " + nameList(search.needKey) + ".";
     }
     // The write may belong to an older picker, but its result still needs to
     // appear in the shared library. Only the newest operation reports status.
@@ -1562,10 +1650,12 @@ $("#page").addEventListener("change", async (event) => {
     }
     return;
   }
-  if (el.id === "kickstart-file") {
-    const file = el.files?.[0];
+  if (el.id === "kickstart-file" || el.id === "kickstart-folder") {
+    const files = [...(el.files ?? [])];
     el.value = "";
-    storeKickstartFile(file);
+    if (!files.length && el.id === "kickstart-folder")
+      notify("That folder is empty.", true);
+    storeKickstartFiles(files);
     return;
   }
   if (!k) return;
