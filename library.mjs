@@ -1,4 +1,5 @@
 import { clubApi } from "./club.mjs";
+import { defaultVersions } from "./defaults.mjs";
 import { healthApi } from "./health.mjs";
 import { vaultApi } from "./vault.mjs";
 import { kickstartApi } from "./kickstarts.mjs";
@@ -170,7 +171,7 @@ async function loadIndex({ root, index, system }) {
 }
 
 // The scanner replaces the index atomically. Search touches only local storage.
-function cachedIndex(art) {
+function cachedIndex(art, defaults) {
   let revision, current;
   return async (config) => {
     if (!config.root || !config.index || !isAbsolute(config.root) || !isAbsolute(config.index) ||
@@ -190,6 +191,7 @@ function cachedIndex(art) {
       current = loadIndex(config).then(library => {
         library.revision = key;
         art.attach(config.system, library);
+        library.defaults = defaults(config.system);
         return library;
       }).catch((error) => {
         if (revision === key) revision = undefined;
@@ -365,13 +367,14 @@ export function libraryApi(options) {
     const { root, index } = paths(system);
     if (root || index) {
       librariesConfig.set(system, { root, index, system });
-      readers.set(system, cachedIndex(manager));
+      readers.set(system, cachedIndex(manager, system => defaults.choices(system)));
     }
   }
   const managed = libraryManager(librariesConfig, readLibrary, system => {
-    if (librariesConfig.has(system)) readers.set(system, cachedIndex(manager));
+    if (librariesConfig.has(system)) readers.set(system, cachedIndex(manager, system => defaults.choices(system)));
     else readers.delete(system);
   }, manager);
+  const defaults = defaultVersions({ state: managed.state, readers, readLibrary });
   const services = { ...managed, readers, readLibrary, librariesConfig, readDisk };
   const club = clubApi(services);
   const health = healthApi(services);
@@ -396,6 +399,7 @@ export function libraryApi(options) {
       if (url.pathname === "/api/manage/health") return await health(req, res, url, json);
       if (url.pathname.startsWith("/api/club/")) return await club(req, res, url, json);
       if (url.pathname.startsWith("/api/vault/")) return await vault(req, res);
+      if (url.pathname.startsWith("/api/versions/")) return await defaults.handle(req, res, url, json);
       if (/^\/api\/kickstarts(?:\/|$)/.test(url.pathname)) return await kickstarts(req, res, url, json);
       if (url.pathname === "/api/discover" || url.pathname === "/api/manage/discover")
         return await discover(req, res);

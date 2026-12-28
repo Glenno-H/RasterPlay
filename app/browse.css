@@ -303,6 +303,23 @@ html:has(#versions-dialog[open]) {
   color: var(--muted);
   font-size: 12px;
 }
+#versions-dialog .version-default {
+  display: block;
+  min-height: 30px;
+  margin-top: 4px;
+  padding: 3px 9px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+#versions-dialog .version-default:hover,
+#versions-dialog .version-default[aria-pressed="true"] {
+  color: var(--rose);
+}
+#versions-dialog .version-default[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.65;
+}
 .version-actions {
   display: flex;
   gap: 5px;

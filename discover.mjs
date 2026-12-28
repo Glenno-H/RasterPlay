@@ -118,7 +118,8 @@ export function discoverApi({ readers, readLibrary, state, authorize, lookup = w
 
   function listing(system, library, imported) {
     const cache = catalogues.get(library);
-    if (cache?.imported === imported) return cache.groups;
+    const revision = library.defaults?.revision;
+    if (cache?.imported === imported && cache.revision === revision) return cache.groups;
     const groups = [...discoveryEntries(system, library)].map(({ title, releases }) => {
       const active = releases.map(item => imported[system + ":" + item.id]).find(Boolean);
       const shared = active && Object.fromEntries(Object.entries(active).filter(([field]) => field !== "region"));
@@ -127,7 +128,7 @@ export function discoverApi({ readers, readLibrary, state, authorize, lookup = w
       }));
       return { title, versions, imported: shared };
     });
-    if (imported === stored) catalogues.set(library, { imported, groups });
+    if (imported === stored) catalogues.set(library, { imported, revision, groups });
     return groups;
   }
 

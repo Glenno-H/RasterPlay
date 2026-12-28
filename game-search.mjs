@@ -47,7 +47,7 @@ function indexed(system, library) {
   const items = [...library.entries.values()].map(entry => entry.item);
   const labels = releaseLabels(items, system);
   const rows = [...library.entries.values()].map(({ item, search }) =>
-    ({ item, search, system, ...describeRelease(item, system, labels) }));
+    ({ item, search, system, library, ...describeRelease(item, system, labels) }));
   settleTitles(rows);
   for (const row of rows) {
     const { item } = row;
@@ -59,7 +59,7 @@ function indexed(system, library) {
     addGroup(disks, row.diskKey, row);
     if (!item.set || item.set[0].id === item.id) addGroup(games, row.key, row);
   }
-  const index = { byId, games, disks, all, sorted: new Map(), system, info: library.info };
+  const index = { byId, games, disks, all, sorted: new Map(), system, info: library.info, defaults: library.defaults };
   indexes.set(library, index);
   return index;
 }
@@ -120,8 +120,15 @@ function releaseScore({ item, preference }) {
   return preference + (art?.cover ? 96 : art?.screen ? 80 : art?.title || art?.logo ? 64 : 0);
 }
 
+// Someone picked this version to start first. For a disk set, that covers every
+// disk in it. The server attaches the live choices to each library.
+function chosen({ item, library }) {
+  const ids = library.defaults?.ids;
+  return Boolean(ids?.size && (ids.has(item.id) || (item.set && ids.has(item.set[0].id))));
+}
+
 function compareRelease(a, b) {
-  return releaseScore(b) - releaseScore(a) ||
+  return chosen(b) - chosen(a) || releaseScore(b) - releaseScore(a) ||
     collator.compare(a.item.name, b.item.name) || compareId(a, b);
 }
 
@@ -243,7 +250,8 @@ export function gamePage(query, libraries, unavailable) {
       if (releases) {
         page.total = releases.length;
         page.items = [...releases].sort(compareRelease).slice(offset, offset + limit)
-          .map(release => makeItem(release, releases.length));
+          .map(release => ({ ...makeItem(release, releases.length), ...(chosen(release) && { default: true }) }));
+        page.canSetDefault = Boolean(index.defaults?.enabled);
       }
       break;
     }
@@ -278,13 +286,17 @@ export function gamePage(query, libraries, unavailable) {
           }
           continue;
         }
-        let best, bestRank = Infinity;
+        let best, leadRank, bestRank = Infinity;
         for (const row of group) {
           const rank = score(row);
-          if (rank < 0 || rank > bestRank) continue;
-          if (rank < bestRank || compareRelease(row, best) < 0) {
+          if (rank < 0) continue;
+          bestRank = Math.min(bestRank, rank);
+          // A chosen version leads whenever it matches. Otherwise the closest
+          // name does. Either way the card keeps the group's best position.
+          const order = best ? chosen(best) - chosen(row) || rank - leadRank || compareRelease(row, best) : -1;
+          if (order < 0) {
             best = row;
-            bestRank = rank;
+            leadRank = rank;
           }
         }
         if (best) record(best, filter === "games" ? best.title : best.diskTitle, bestRank, group);

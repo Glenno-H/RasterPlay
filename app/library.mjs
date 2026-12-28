@@ -316,8 +316,8 @@ for (const button of views) {
   };
 }
 
-function dropBlock(block) {
-  block.controller?.abort();
+// Call this before removing or redrawing cards.
+function releaseCards(block) {
   // A launch may have finished its disk read (and lost its busy marker) while
   // firmware is still being read. If its origin is scrolled away, cancel it.
   if (
@@ -330,6 +330,11 @@ function dropBlock(block) {
     node.hidden = true;
     id("personal").append(node);
   }
+}
+
+function dropBlock(block) {
+  block.controller?.abort();
+  releaseCards(block);
   block.remove();
 }
 
@@ -378,6 +383,24 @@ function populate(block, start, items) {
   list.append(...items.map((item, i) => row(item, start + i)));
   block.style.height = "";
   block.replaceChildren(list);
+}
+
+// Redraw the mounted cards where they are after a default version changes.
+async function refreshCards() {
+  const current = request?.signal;
+  await Promise.all([...blocks].map(async ([index, block]) => {
+    try {
+      const start = index * limit;
+      const { items } = await query(start, current);
+      if (current?.aborted || !block.isConnected || blocks.get(index) !== block) return;
+      const position = selected - start;
+      releaseCards(block);
+      populate(block, start, items);
+      if (view === "spotlight" && items[position]) selectGame(items[position], selected);
+    } catch {
+      // The old card still works. It catches up on the next search.
+    }
+  }));
 }
 
 function atBottom() {
@@ -839,6 +862,7 @@ async function init() {
     play: bindPlay, heart: bindHeart, photo, label: systemName, groupDisks: prefs.groupDisks,
     collectionButton: collections?.addButton,
     filters: collections?.params,
+    changed: refreshCards,
   });
   showLibrary();
   results.dataset.density = prefs.density;

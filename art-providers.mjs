@@ -367,10 +367,51 @@ function looseScore(game, art, item) {
     100 * Number(art.disc > 1);
 }
 
+// Satellaview broadcasts have two naming habits: "BS Goods Press 6gatsu Gou" and
+// "GoodsPress - 6 Gatsugou". Compare the letters, and keep the issue or episode
+// number strict, since those are separate broadcasts.
+const broadcastWords = new Set(("bs dai wa hanashi wanashi shuu kan gou gatsu gatsugou kai hen ban " +
+  "no wo o ni de the vol volume version magazine").split(" "));
+
+function broadcast(name) {
+  const words = canonical(name.replace(/\s*(?:\([^()]*\)|\[[^\[\]]*\])/g, "")).replace(/['’]/g, "").match(/[a-z]+|\d+/g) ?? [];
+  const letters = words.filter(word => !/\d/.test(word) && !broadcastWords.has(word)).join("");
+  const pairs = new Map();
+  for (let i = 1; i < letters.length; i++) {
+    const pair = letters.slice(i - 1, i + 1);
+    pairs.set(pair, (pairs.get(pair) ?? 0) + 1);
+  }
+  return { letters, pairs, numbers: words.filter(word => /\d/.test(word)).map(Number).sort((a, b) => a - b).join() };
+}
+
+function likeness(a, b) {
+  let shared = 0;
+  for (const [pair, count] of a.pairs) shared += Math.min(count, b.pairs.get(pair) ?? 0);
+  return 2 * shared / Math.max(1, a.letters.length + b.letters.length - 2);
+}
+
+function matchBroadcast(stem, known) {
+  const game = broadcast(stem);
+  const best = new Map();
+  for (const { item, art } of known) {
+    const value = likeness(game, art);
+    // Some files leave the week out: "F-ZERO Grand Prix Ace League".
+    if (game.numbers !== art.numbers && (game.numbers || value < 0.95)) continue;
+    const top = best.get(item.kind) ?? { value: 0, next: 0 };
+    if (value > top.value) {
+      best.set(item.kind, { value, item, letters: art.letters,
+        next: art.letters === top.letters ? top.next : top.value });
+    } else if (art.letters !== top.letters) top.next = Math.max(top.next, value);
+  }
+  // Two titles that fit about equally well are a guess.
+  return [...best].filter(([, { value, next }]) => value >= 0.59 && value - next >= 0.05)
+    .map(([kind, { item }]) => [kind, item]);
+}
+
 // An exact release wins. For loose catalogues, any picture of the same title
 // will do when there's no exact one. The library passes the title's stack key.
 export function prepareMatches(entries) {
-  const index = new Map(), titles = new Map();
+  const index = new Map(), titles = new Map(), broadcasts = [];
   const add = (map, key, value) => {
     if (!key) return;
     if (!map.has(key)) map.set(key, []);
@@ -380,6 +421,7 @@ export function prepareMatches(entries) {
     if (!kinds.includes(item.kind) || typeof item.name !== "string") continue;
     const art = describe(item.name);
     if (!item.title) for (const key of new Set([art.key, item.alias && fold(item.alias)])) add(index, key, { art, item });
+    if (item.satellaview) broadcasts.push({ item, art: broadcast(item.name) });
     if (item.loose) for (const key of new Set(looseKeys(item))) add(titles, key, { art, item });
   }
   return (filenames, title) => {
@@ -399,6 +441,8 @@ export function prepareMatches(entries) {
           existing.ambiguous = true;
         }
       }
+      if (broadcasts.length && /^bs\b/.test(game.key))
+        for (const [kind, item] of matchBroadcast(stem, broadcasts)) loose.set(kind, { value: 0, item });
       for (const { art, item } of titles.get(title ?? titleKey(game.key)) ?? []) {
         const value = looseScore(game, art, item);
         if (value > (loose.get(item.kind)?.value ?? -Infinity)) loose.set(item.kind, { value, item });

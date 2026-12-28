@@ -50,6 +50,15 @@ test("details, timeline, themed picks, and administrator metadata import share t
   const details = () => get({ action: "details", system: "cpc", id: star[0] });
   assert.equal((await details()).versionTotal, 2);
   assert.equal((await get({ action: "catalogue", region: "Japan" })).items[0].id, port[0]);
+  // A new default version shows straight away, although the listing is cached.
+  const leading = async () => (await get({ action: "catalogue", genre: "Shooter" })).items[0].id;
+  const usual = await leading();
+  assert.equal(await leading(), usual);
+  const other = usual === star[0] ? port[0] : star[0];
+  library.defaults = { ids: new Set([other]), revision: 1 };
+  assert.equal(await leading(), other);
+  delete library.defaults;
+  assert.equal(await leading(), usual);
   const hardware = (await get({ action: "hardware" })).entries;
   assert.equal(hardware.find(entry => entry.system === "cpc").year, 1984);
   assert.deepEqual(hardware.map(entry => entry.year), hardware.map(entry => entry.year).sort());

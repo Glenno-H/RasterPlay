@@ -4,7 +4,7 @@ import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { gamePage, normalizeSearch } from "../game-search.mjs";
+import { discoveryEntries, gamePage, normalizeSearch } from "../game-search.mjs";
 import { groupDisks, libraryApi } from "../library.mjs";
 
 const amiga = [
@@ -325,4 +325,38 @@ test("a stack borrows artwork from its other versions without changing what Play
   assert.deepEqual(card.art, { cover: "cover" });
   assert.equal(gamePage({ filter: "games", versions: "0", offset: 0, limit: 5 }, libraries, []).items[0].art, undefined);
   assert.equal(entries.get("0").item.art, undefined);
+});
+
+test("a chosen version leads the shelf, search and disk views until it's cleared", () => {
+  const file = (id, name, extra) => [id, { item: { id, name, format: "adf", playable: true, ...extra }, search: normalizeSearch(name) }];
+  const set = ["s1", "s2"].map((id, i) => ({ id, number: i + 1 }));
+  const entries = new Map([
+    file("a", "Castle Clash (1988)(Interplay)[cr Group One].adf", { art: { cover: "cover" } }),
+    file("b", "Castle Clash (1988)(Interplay)[cr QTX].adf"),
+    file("s1", "Castle Clash (1988)(Interplay)[cr Sets](Disk 1 of 2).adf", { set }),
+    file("s2", "Castle Clash (1988)(Interplay)[cr Sets](Disk 2 of 2).adf", { set }),
+  ]);
+  const defaults = { ids: new Set(), revision: 0, enabled: true };
+  const library = { entries, info: { files: 4 }, defaults };
+  const page = query => gamePage({ q: "", filter: "games", offset: 0, limit: 9, ...query }, [["amiga", library]], []);
+  const lead = query => page(query).items[0].id;
+  const usual = [lead(), lead({ q: "castle clash" })];
+  assert.equal(page().total, 1);
+  assert.equal(page({ versions: "a" }).canSetDefault, true);
+  assert.equal(page({ versions: "a" }).items.some(item => "default" in item), false);
+
+  defaults.ids = new Set(["b"]);
+  assert.deepEqual([lead(), lead({ q: "castle clash" }), lead({ versions: "a" })], ["b", "b", "b"]);
+  // A borrowed picture still fills the card, and a search for another release still finds it.
+  assert.deepEqual(page().items[0].art, { cover: "cover" });
+  assert.equal(lead({ q: "castle clash group one" }), "a");
+  assert.deepEqual(page({ versions: "a" }).items.map(item => item.default), [true, undefined, undefined]);
+  assert.equal([...discoveryEntries("amiga", library)][0].releases[0].id, "b");
+
+  defaults.ids = new Set(["s1"]);
+  assert.equal(lead(), "s1");
+  assert.ok(page({ filter: "disks" }).items.some(item => item.id === "s2"));
+
+  defaults.ids = new Set(["missing"]);
+  assert.deepEqual([lead(), lead({ q: "castle clash" })], usual);
 });

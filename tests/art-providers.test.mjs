@@ -176,3 +176,19 @@ test("Internet Archive lists CPC screenshots and drops unsafe identifiers", asyn
   assert.equal(matchArtwork(entries, ["Town (E) (Side A).dsk"]).screen, entries[0]);
   await assert.rejects(catalogue("archive", "amiga"), /does not support/);
 });
+
+test("Satellaview dumps match broadcasts with the same number, and near ties are refused", () => {
+  const broadcast = name => ({ ...image(name + " (Japan)", "screen"), satellaview: true });
+  const press = [6, 7].map(month => broadcast(`GoodsPress - ${month} Gatsugou`));
+  const tablets = [2, 3].map(week => broadcast(`BS Zelda no Densetsu - Inishie no Sekiban - Dai-${week}-wa`));
+  const league = broadcast("BS F-Zero Grand Prix - Dai-4-shuu - Ace League");
+  const belts = ["Gyuunyuu", "Ukulele"].map(name => broadcast(`Dandan Belt Conveyor - ${name} no Maki`));
+  const retail = image("GoodsPress - 8 Gatsugou (Japan)", "screen");
+  const match = prepareMatches([...press, ...tablets, league, ...belts, retail]);
+  assert.equal(match(["BS Goods Press 7gatsu Gou (J).zip"]).screen, press[1]);
+  assert.equal(match(["BS Zelda no Densetsu Kodai no Sekiban Dai 3 Hanashi (J) [b1+C].zip"]).screen, tablets[1]);
+  assert.equal(match(["BS F-ZERO Grand Prix Ace League (J) [f1].zip"]).screen, league);
+  assert.deepEqual(match(["BS Dan Dan Belt Conveyor Milk no Maki (J).zip"]), {});
+  assert.deepEqual(match(["BS Goods Press 8gatsu Gou (J).zip"]), {});
+  assert.deepEqual(match(["Goods Press 7gatsu Gou (J).zip"]), {});
+});
