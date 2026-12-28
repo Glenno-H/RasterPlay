@@ -148,6 +148,13 @@ export function exposePlayerTools(player, options = {}) {
   const supportsState = Boolean(manager.supportsStates?.());
   const { frontend } = player;
   const video = frontend.canvas;
+  // Returning from the page's own controls focuses the frame, not the player.
+  // It would miss every key until the player clicks the picture.
+  const focusPlayer = () => {
+    if (document.activeElement === document.body)
+      frontend.elements?.parent.focus({ preventScroll: true });
+  };
+  window.addEventListener("focus", focusPlayer);
   // Pads may already have been discovered before the control menu existed.
   // Assign those once now. EmulatorJS handles later connects and remaps.
   if (frontend.gamepadSelection) {

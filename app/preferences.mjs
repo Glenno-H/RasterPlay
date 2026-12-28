@@ -1,7 +1,10 @@
 // Profiles are browser-local preferences, never accounts or permissions.
 // Hold the page's identity steady if another tab switches players mid-game.
 import { emulatorSystems } from "./systems.mjs";
+import { neededKickstart } from "./amiga-needs.mjs";
 import { KICKSTARTS, kickstartById, legacyA500, withStorageLock } from "./kickstart.mjs";
+
+export { neededKickstart };
 
 const playersKey = "rasterplay.players.v1";
 const defaultPlayer = { id: "default", name: "Player 1" };
@@ -280,13 +283,22 @@ export function amigaFirmwareChoice(item, preferences) {
   const prefs = preferences ?? getPreferences();
   const custom = item?.id ? prefs.overrides[item.id] : null;
   const choice = custom?.kickstart ?? prefs.amigaKickstart;
-  // A default for older machines can't start an AGA game. Pick another then,
-  // but respect a firmware chosen for this one game.
-  return !custom?.kickstart && agaGame.test(item?.name) &&
-    kickstartById(choice)?.aga === false
-    ? "auto"
-    : choice;
+  const rom = kickstartById(choice);
+  // Respect a firmware chosen for this one game, and AROS as the default.
+  if (custom?.kickstart || !rom) return choice;
+  // A default for older machines can't start an AGA game. Nor does a default
+  // suit a game that needs another Kickstart or has its own machine.
+  const needed = neededKickstart(item);
+  const unsuitable =
+    (agaGame.test(item?.name) && !rom.aga) ||
+    (needed && !hasVersion(rom, needed)) ||
+    (custom && custom.model !== "auto" &&
+      modelFamily(custom.model) !== modelFamily(rom.model));
+  return unsuitable ? "auto" : choice;
 }
+
+// "Kickstart 2.04" and "2.05" both answer to "2.0".
+const hasVersion = (rom, version) => rom.name.startsWith("Kickstart " + version);
 
 const agaGame = /\b(AGA|A1200|A4000|CD32)\b/i;
 // Most floppy games were written for Kickstart 1.3. Later machines come last.
@@ -303,13 +315,45 @@ export function automaticKickstarts(item, preferences) {
   const order = model !== "auto"
     ? [modelFamily(model)]
     : tagged || item.format === "hdf" ? hardDiskOrder : floppyOrder;
+  const needed = neededKickstart(item);
+  // An Amiga 1200 comes first for games that need 3.x. Without the right ROM, a
+  // later one suits games that need 2.0 or more. Then use the player's default.
+  const fit = (rom) => {
+    if (!needed) return 0;
+    if (hasVersion(rom, needed))
+      return needed[0] === "3" ? hardDiskOrder.indexOf(modelFamily(rom.model)) : 0;
+    if (needed >= "2" && rom.name > "Kickstart " + needed) return 10;
+    return rom.id === prefs.amigaKickstart ? 11 : 12;
+  };
   // Within a machine, the last release is best: 1.3 over 1.2, 3.1 over 3.0.
   return KICKSTARTS
     .filter((rom) => order.includes(modelFamily(rom.model)) && (!tagged || rom.aga))
     .sort((a, b) =>
+      fit(a) - fit(b) ||
       order.indexOf(modelFamily(a.model)) - order.indexOf(modelFamily(b.model)) ||
       parseFloat(b.revision) - parseFloat(a.revision))
     .map((rom) => rom.id);
+}
+
+// Remembers a Kickstart for one game, or forgets it with "auto". The game's
+// other settings stay as they are.
+export function rememberKickstart(item, choice) {
+  return updatePreferences((prefs) => {
+    const { [item.id]: old, ...others } = prefs.overrides;
+    const usual = amigaProfile({ item, preferences: { ...prefs, overrides: {} } });
+    const { kickstart, ...game } = old ?? {
+      name: item.name,
+      chip: usual.chip,
+      speed: usual.speed,
+      format: item.format,
+    };
+    // Follow the ROM's own machine, or the two could disagree.
+    game.model = "auto";
+    if (choice !== "auto") game.kickstart = choice;
+    const custom = game.kickstart || game.chip !== usual.chip ||
+      game.speed !== usual.speed || amigaOptionKeys.some((key) => key in game);
+    return { overrides: custom ? { ...others, [item.id]: game } : others };
+  });
 }
 
 const puaeModel = (model) => (model === "A4000" ? "A4030" : model);

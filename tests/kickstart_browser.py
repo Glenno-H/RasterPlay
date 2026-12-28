@@ -764,6 +764,57 @@ def test_launch_and_session_overrides(page, url):
     print("Library, curated settings, gameName and session overrides passed")
 
 
+def test_kickstart_for_one_game(browser, url):
+    page = browser.new_context().new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script(DIGEST_HOOK)
+    page.goto(url + "settings#emulator")
+    page.click('[data-do="platform-amiga"]')
+    for filename in ("kick33180.A500", "kick34005.A500", "kick40068.A1200"):
+        add_rom(page, filename)
+    use_default(page, rom_id("kick34005.A500"))
+    install_amiga_stub(page)
+
+    # A tag in the file name beats a default, and the panel says why.
+    page.goto(url)
+    launch_game(page, "Old Game")
+    assert frame_config(page)["kickstartFilename"] == "kick33180.A500"
+    page.locator("#compatibility summary").click()
+    expect(page.locator("#profile")).to_contain_text("because this game needs it")
+    page.click("#exit")
+
+    # Choosing one for a game restarts it, and later launches use it too.
+    launch_game(page, "Plain Game")
+    assert frame_config(page)["kickstartFilename"] == "kick34005.A500"
+    page.locator("#compatibility summary").click()
+    picker = page.get_by_label("Kickstart for this game")
+    expect(picker).to_have_value("auto")
+    assert picker.locator("option").count() == 5
+    picker.select_option(rom_id("kick40068.A1200"))
+    expect(page.locator("#compatibility summary")).to_contain_text("A1200")
+    config = frame_config(page)
+    assert config["kickstartFilename"] == "kick40068.A1200", config
+    assert config["defaultOptions"]["puae_model"] == "A1200", config
+    page.goto(url)
+    launch_game(page, "Plain Game")
+    assert frame_config(page)["kickstartFilename"] == "kick40068.A1200"
+    page.locator("#compatibility summary").click()
+    expect(picker).to_have_value(rom_id("kick40068.A1200"))
+
+    # A one-game session choice doesn't outlive picking one here.
+    page.click("#aros")
+    assert frame_config(page)["kickstart"] is None
+    page.locator("#compatibility summary").click()
+    picker.select_option("auto")
+    expect(page.locator("#compatibility summary")).to_contain_text("Kickstart 1.3")
+    assert frame_config(page)["kickstartFilename"] == "kick34005.A500"
+    assert page.evaluate("JSON.parse(localStorage.getItem('replay.preferences.v1')).overrides") == {}
+    assert not errors, errors
+    page.context.close()
+    print("Tagged games get their Kickstart, and a chosen one is remembered")
+
+
 def main():
     with TemporaryDirectory() as folder, sync_playwright() as pw:
         env = {k: v for k, v in os.environ.items() if not k.startswith("REPLAY_")}
@@ -774,6 +825,7 @@ def main():
             if system == "amiga":
                 (source / "Plain Game.adf").write_bytes(bytes(901120))
                 (source / "AGA Game.adf").write_bytes(bytes(901120))
+                (source / "Old Game [KS1.2].adf").write_bytes(bytes(901120))
                 (source / "Hard Disk.hdf").touch()
             else:
                 (source / "Demo.dsk").write_bytes(disk)
@@ -816,6 +868,7 @@ def main():
                 page.add_init_script(DIGEST_HOOK)
                 test_managed_options_override_saved_puae(page, url)
                 page.close()
+                test_kickstart_for_one_game(browser, url)
                 with shared_server(env, folder) as shared:
                     try:
                         test_shared_library(browser, shared.stdout.readline().split()[-1])

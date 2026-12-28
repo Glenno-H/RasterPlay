@@ -67,6 +67,14 @@
   text-underline-offset: 3px;
   overflow-wrap: anywhere;
 }
+#instructions .typing {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+#instructions .typing[aria-pressed="true"] {
+  background: #372334;
+  color: #ff99b0;
+}
 
 #local-system {
   max-width: 12rem;

@@ -87,9 +87,13 @@ export async function portablePage() {
   );
   const preferences = replaceOnce(
     replaceOnce(
-      await read("app/preferences.mjs"),
-      '"./kickstart.mjs"',
-      JSON.stringify(kickstartURL),
+      replaceOnce(
+        await read("app/preferences.mjs"),
+        '"./kickstart.mjs"',
+        JSON.stringify(kickstartURL),
+      ),
+      '"./amiga-needs.mjs"',
+      JSON.stringify(jsURL(await read("app/amiga-needs.mjs"))),
     ),
     '"./systems.mjs"',
     JSON.stringify(jsURL(await read("app/systems.mjs"))),

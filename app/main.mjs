@@ -7,6 +7,8 @@ import {
   amigaProfile,
   amigaFirmwareChoice,
   automaticKickstarts,
+  rememberKickstart,
+  neededKickstart,
   cpcProfile,
 } from "./preferences.mjs";
 import { arcadeStem, inspectArcade, looksLikeArcade, ARCADE_MAX_BYTES } from "./arcade.mjs";
@@ -16,6 +18,7 @@ import {
   availableKickstarts,
   findKickstarts,
   getKickstart,
+  KICKSTARTS,
   kickstartLabel,
   kickstartSearchError,
   legacyA500,
@@ -93,6 +96,24 @@ window.diskControls = (source, count) => {
   id("instructions").prepend(picker);
 };
 
+window.typingControls = (source, setTyping) => {
+  if (source !== frame?.contentWindow) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "typing";
+  button.textContent = "Type with every key";
+  button.title =
+    "Sends the arrows, X and Z to the Amiga's keyboard instead of the joystick";
+  button.setAttribute("aria-pressed", "false");
+  button.onclick = () => {
+    const on = button.getAttribute("aria-pressed") !== "true";
+    button.setAttribute("aria-pressed", String(on));
+    setTyping(on);
+    frame.focus();
+  };
+  id("instructions").append(button);
+};
+
 async function resolveAmigaFirmware(game, preferences) {
   // A selection made during play belongs to this game's session only. AROS is
   // an explicit override too, so Restart does not return to a library default.
@@ -120,6 +141,38 @@ async function resolveAmigaFirmware(game, preferences) {
     } catch {}
   }
   return { source: "aros", automatic: true };
+}
+
+// The player can pick a Kickstart while a game runs. RasterPlay restarts the
+// game with it, and uses it for this game from then on.
+const canRemember = (item) => !item.local && /^[0-9a-f]{32}$/.test(item.id);
+async function offerKickstarts(version, game, preferences) {
+  const box = id("game-kickstart");
+  const picker = box.querySelector("select");
+  box.hidden = true;
+  if (!canRemember(game.item)) return;
+  const available = await availableKickstarts();
+  if (version !== launchVersion || !available.size) return;
+  const saved = preferences.overrides[game.item.id]?.kickstart ?? "auto";
+  picker.replaceChildren(
+    new Option("Automatic", "auto"),
+    ...KICKSTARTS.filter((rom) => available.has(rom.id) || rom.id === saved)
+      .map((rom) => new Option(kickstartLabel(rom), rom.id)),
+    new Option("AROS (built in)", "aros"),
+  );
+  picker.value = saved;
+  picker.onchange = async () => {
+    const saving = await rememberKickstart(game.item, picker.value);
+    if (version !== launchVersion) return;
+    if (!saving) {
+      picker.value = saved;
+      report("Unable to save the Kickstart for this game.");
+      return;
+    }
+    const { rom, kickstart, sessionOverride, ...again } = current;
+    launch(again);
+  };
+  box.hidden = false;
 }
 
 function launchFailure(version, message) {
@@ -176,6 +229,8 @@ async function launch(game) {
     profile = cpcProfile();
   }
   const selectedFirmware = profile.kickstart;
+  const needed = amiga && neededKickstart(game.item);
+  if (amiga) offerKickstarts(version, game, preferences).catch(() => {});
   id("compatibility").hidden = !(
     profile.compatible || selectedFirmware
   );
@@ -198,7 +253,9 @@ async function launch(game) {
       ? profile.firmwareSource === "library"
         ? (firmware.automatic ? "RasterPlay chose " : "Using ") +
           kickstartLabel(selectedFirmware) +
-          " from your Kickstart library. Change it in Settings."
+          (firmware.automatic && needed && selectedFirmware.name.startsWith("Kickstart " + needed)
+            ? " because this game needs it."
+            : " from your Kickstart library.")
         : "Using your one-game " +
           kickstartLabel(selectedFirmware) +
           ". Restart keeps it until you go Back."
@@ -221,11 +278,11 @@ async function launch(game) {
       emu
         ? emu.label + " · " + emu.help
         : amiga
-          ? "Amiga · Arrow keys to move · X to fire · Click for mouse control · Esc to release"
+          ? "Amiga · Arrow keys to move · X to fire · Other keys type · Click for mouse control · Esc to release"
           : "CPC keyboard · " + (game.file || "Disk catalogue"),
     ),
   );
-  if (amiga && !game.item.local && /^[0-9a-f]{32}$/i.test(game.item.id)) {
+  if (amiga && canRemember(game.item)) {
     const link = document.createElement("a");
     link.className = "game-settings";
     link.href = "/settings#amiga/" + game.item.id;

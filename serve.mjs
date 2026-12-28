@@ -67,6 +67,7 @@ const assets = new Map([
     "catalogue.mjs",
     "art-manager.mjs",
     "preferences.mjs",
+    "amiga-needs.mjs",
     "settings.css",
     "settings.mjs",
     "settings-ui.mjs",

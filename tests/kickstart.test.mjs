@@ -93,6 +93,8 @@ const {
   savePreferences,
   amigaFirmwareChoice,
   automaticKickstarts,
+  neededKickstart,
+  rememberKickstart,
   amigaProfile,
   amigaGameName,
 } = preferences;
@@ -389,6 +391,66 @@ test("automatic firmware suits the game and never causes a firmware error", () =
           assert.equal(amigaProfile({ item: game, rom: new Uint8Array(8), firmwareSource: "library",
             kickstart: KICKSTARTS.find((known) => known.id === rom), preferences }).firmwareError, "");
       }
+});
+
+test("a game that needs another Kickstart gets it, unless the player chose one", () => {
+  const rom = (filename) => KICKSTARTS.find((known) => known.filename === filename).id;
+  const game = (name, format = "adf") => ({ id, name, format });
+  assert.equal(neededKickstart(game("Super Trail (1995)(H. Hoffmann)(De).adf")), "3.1");
+  assert.equal(neededKickstart(game("games/super trail (1995)(H. Hoffmann)(De).ADF")), "3.1");
+  // Another copy may well work, so only the tested one counts.
+  assert.equal(neededKickstart(game("Super Trail (1995)(H. Hoffmann)(De)[a].adf")), "");
+  assert.equal(neededKickstart(game("Street Game (1988)[KS1.2].adf")), "1.2");
+  assert.equal(neededKickstart(game("Car Game (1989)[cr X][KS 1.2].adf")), "1.2");
+  assert.equal(neededKickstart(game("Pink (1994)[KS2.0 or CLI - 'x' on KS1.3].adf")), "2.0");
+  assert.equal(neededKickstart(game("Tricks (1994)[TKS1.2].adf")), "");
+  assert.equal(neededKickstart({}), "");
+
+  const order = (name, prefs) => automaticKickstarts(game(name), validated(prefs))
+    .map((known) => KICKSTARTS.find((one) => one.id === known).filename);
+  assert.deepEqual(order("A [KS1.2]").slice(0, 2), ["kick33180.A500", "kick34005.A500"]);
+  assert.deepEqual(order("A [KS2.0]").slice(0, 2), ["kick37175.A500", "kick37350.A600"]);
+  assert.deepEqual(order("A [KS3.1]").slice(0, 3), ["kick40068.A1200", "kick40068.A4000", "kick40063.A600"]);
+  // With no 3.0 at hand, 3.1 is closer than 1.3.
+  assert.ok(order("A [KS3.0]").indexOf("kick40068.A1200") < order("A [KS3.0]").indexOf("kick34005.A500"));
+  assert.equal(order("A [KS1.2]", { amigaKickstart: rom("kick37175.A500") })[1], "kick37175.A500");
+  assert.equal(order("A [KS1.2]").length, KICKSTARTS.length);
+  assert.deepEqual(order("A [KS1.2]", { amigaModel: "A600" }), ["kick40063.A600", "kick37350.A600"]);
+
+  const choice = (name, prefs) => amigaFirmwareChoice(game(name), validated(prefs));
+  const old = rom("kick34005.A500"), late = rom("kick40068.A1200");
+  assert.equal(choice("A", { amigaKickstart: old }), old);
+  assert.equal(choice("A [KS1.3]", { amigaKickstart: old }), old);
+  assert.equal(choice("A [KS1.2]", { amigaKickstart: old }), "auto");
+  assert.equal(choice("A [KS1.2]", { amigaKickstart: "aros" }), "aros");
+  const own = (more) => ({ [id]: { name: "A", model: "auto", chip: "auto", speed: "400", ...more } });
+  assert.equal(choice("A [KS1.2]", { overrides: own({ kickstart: late }) }), late);
+  // A machine chosen for one game no longer clashes with the default ROM.
+  assert.equal(choice("A", { amigaKickstart: old, overrides: own({ model: "A1200" }) }), "auto");
+  assert.equal(choice("A", { amigaKickstart: old, overrides: own({ model: "A500" }) }), old);
+});
+
+test("remembers a Kickstart for one game without touching its other settings", async () => {
+  const late = KICKSTARTS.find((known) => known.filename === "kick40068.A1200").id;
+  const item = { id, name: "Game (1990).adf", format: "adf" };
+  prefsData.clear();
+  assert.ok(savePreferences({ chip: "2", speed: "800" }));
+  assert.ok(await rememberKickstart(item, late));
+  assert.deepEqual(getPreferences().overrides[id],
+    { name: item.name, model: "auto", chip: "2", speed: "800", format: "adf", kickstart: late });
+  assert.ok(await rememberKickstart(item, "auto"));
+  assert.deepEqual(getPreferences().overrides, {});
+  assert.ok(savePreferences({ overrides: { [id]: { name: "Mine", model: "A500", chip: "4", speed: "100", amigaVideo: "NTSC" } } }));
+  assert.ok(await rememberKickstart(item, late));
+  assert.ok(await rememberKickstart(item, "auto"));
+  assert.deepEqual(getPreferences().overrides[id],
+    { name: "Mine", model: "auto", chip: "4", speed: "100", amigaVideo: "NTSC" });
+  // This release needs 2 MB, with or without a chosen Kickstart.
+  const manager = { id, name: "1st Division Manager (1992)(Codemasters)[cr Nemesis].adf", format: "adf" };
+  prefsData.clear();
+  assert.ok(await rememberKickstart(manager, late));
+  assert.equal(amigaProfile({ item: manager }).chip, "4");
+  prefsData.clear();
 });
 
 test("an unchosen AROS default becomes automatic, a chosen one stays", () => {

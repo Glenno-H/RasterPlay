@@ -1578,6 +1578,21 @@ body[data-mode="spotlight"] {
 #compatibility summary {
   cursor: pointer;
 }
+#game-kickstart {
+  margin: 0.75rem 0;
+}
+#game-kickstart label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+}
+#compatibility #game-kickstart select {
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+}
 #compatibility button {
   margin: 0.5rem 0.25rem;
   padding: 0.5rem 0.8rem;
