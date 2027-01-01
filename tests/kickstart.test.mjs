@@ -400,6 +400,8 @@ test("a game that needs another Kickstart gets it, unless the player chose one",
   assert.equal(neededKickstart(game("games/super trail (1995)(H. Hoffmann)(De).ADF")), "3.1");
   // Another copy may well work, so only the tested one counts.
   assert.equal(neededKickstart(game("Super Trail (1995)(H. Hoffmann)(De)[a].adf")), "");
+  assert.equal(neededKickstart(game("Starways (1988)(Diamond).adf")), "1.2");
+  assert.equal(neededKickstart(game("Krusty's Super Fun House (1992)(Virgin)[cr PDX].adf")), "3.1");
   assert.equal(neededKickstart(game("Street Game (1988)[KS1.2].adf")), "1.2");
   assert.equal(neededKickstart(game("Car Game (1989)[cr X][KS 1.2].adf")), "1.2");
   assert.equal(neededKickstart(game("Pink (1994)[KS2.0 or CLI - 'x' on KS1.3].adf")), "2.0");
